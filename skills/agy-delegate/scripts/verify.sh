@@ -69,11 +69,24 @@ if [ ${#cmds[@]} -eq 0 ]; then
 fi
 
 tmo="${AGY_VERIFY_TIMEOUT:-20m}"
-lim=(); command -v timeout >/dev/null 2>&1 && lim=(timeout -k 10s "$tmo")
+# time limit: GNU timeout, gtimeout (Homebrew coreutils on macOS), else the bundled python runner
+HERE="$(cd "$(dirname "$0")" && pwd)"
+timer="${AGY_VERIFY_TIMER:-auto}"
+lim=()
+case "$timer" in
+  auto)
+    if command -v timeout >/dev/null 2>&1; then lim=(timeout -k 10s "$tmo")
+    elif command -v gtimeout >/dev/null 2>&1; then lim=(gtimeout -k 10s "$tmo")
+    elif [ -n "$PY" ]; then lim=("$PY" "$HERE/timeout.py" "$tmo")
+    else echo "note: no timeout tool or python; checks run without a time limit" >&2; fi ;;
+  python) lim=("${PY:?python required}" "$HERE/timeout.py" "$tmo") ;;
+  none) ;;
+  *) lim=("$timer" -k 10s "$tmo") ;;
+esac
 fail=0
 for c in "${cmds[@]}"; do
   if [ "$dry" = "--dry-run" ]; then echo "WOULD_RUN $c"; continue; fi
-  log="$(CI=1 "${lim[@]}" bash -c "$c" 2>&1 </dev/null)"; rc=$?
+  log="$(CI=1 ${lim[@]+"${lim[@]}"} bash -c "$c" 2>&1 </dev/null)"; rc=$?
   [ $rc -eq 124 ] && [ ${#lim[@]} -gt 0 ] && log="$log
 TIMEOUT after $tmo (watch mode or a hang?)"
   if [ $rc -eq 0 ]; then

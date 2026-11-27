@@ -119,35 +119,72 @@ check "forced unknown model: one attempt" 1 "$(grep -c '^model=' "$T/out2.txt")"
 # --- regressions for bugs found in review ---
 cat > "$T/agy3" <<'EOF3'
 #!/usr/bin/env bash
-if [ "$1" = models ]; then printf 'gemini-4-hydrogen-low\tH\n'; exit 0; fi
+if [ "$1" = models ]; then [ -f "${GONE:-/nonexistent}" ] || printf 'gemini-4-hydrogen-low\tH\n'; printf 'gemini-4-neon-low\tN\n'; exit 0; fi
 OK='"status":"done","files_changed":[],"commands_run":[],"out_of_scope_edits":[],"unsure":[],"summary":"s"'
+ok() { echo "{\"conversation_id\":\"c\",\"status\":\"SUCCESS\",\"structured_output\":{$OK}}"; }
 case "$STUB" in
-  args)      echo "$*" > "$ARGS_OUT"; echo "{\"conversation_id\":\"c\",\"status\":\"SUCCESS\",\"structured_output\":{$OK}}" ;;
+  args)      echo "$*" > "$ARGS_OUT"; ok ;;
   nullusage) echo "{\"conversation_id\":\"c\",\"status\":\"SUCCESS\",\"usage\":null,\"duration_seconds\":null,\"structured_output\":{$OK}}" ;;
   badenum)   echo '{"conversation_id":"c","status":"SUCCESS","structured_output":{"status":"yolo","files_changed":[],"commands_run":[],"out_of_scope_edits":[],"unsure":[],"summary":"s"}}' ;;
   missing)   echo '{"conversation_id":"c","status":"SUCCESS","structured_output":{"status":"done"}}' ;;
-  commit)    echo z >> f.txt; git commit -qam sneaky; echo "{\"conversation_id\":\"c\",\"status\":\"SUCCESS\",\"structured_output\":{$OK}}" ;;
-  edit)      echo z >> f.txt; echo "{\"conversation_id\":\"c\",\"status\":\"SUCCESS\",\"structured_output\":{$OK}}" ;;
-  tamper)    echo true > .agy/verify.cmd; echo "{\"conversation_id\":\"c\",\"status\":\"SUCCESS\",\"structured_output\":{$OK}}" ;;
+  commit)    echo z >> f.txt; git commit -qam sneaky; ok ;;
+  branch)    git checkout -q -b elsewhere; echo z >> f.txt; git commit -qam sneaky; ok ;;
+  edit)      echo z >> f.txt; ok ;;
+  edit_real) echo z >> "$REAL/f.txt"; ok ;;
+  pwdpath)   echo "{\"conversation_id\":\"c\",\"status\":\"SUCCESS\",\"structured_output\":{\"status\":\"done\",\"files_changed\":[\"$PWD/f.txt\"],\"commands_run\":[],\"out_of_scope_edits\":[],\"unsure\":[],\"summary\":\"s\"}}" ;;
+  tamper)    echo true > .agy/verify.cmd; ok ;;
+  delctl)    rm -f .agy/verify.cmd; ok ;;
+  brief)     echo hacked > "$BRIEF_PATH"; ok ;;
+  newown)    echo true > .agy/verify-g.cmd; ok ;;
+  newother)  echo true > .agy/verify-other.cmd; ok ;;
+  plan)      echo '{"phases":[]}' > .agy/plan.json; ok ;;
+  unknown)   m=""; while [ $# -gt 0 ]; do [ "$1" = --model ] && m="$2"; shift; done
+             if [ "$m" = gemini-4-hydrogen-low ]; then touch "$GONE"; echo "Error: Unknown model '$m'" >&2; exit 1; fi; ok ;;
 esac
 EOF3
 chmod +x "$T/agy3"; rm -rf "$T/cache"
 R="$T/rg"; mkdir -p "$R" && git -C "$R" init -q && git -C "$R" config user.email t@t && git -C "$R" config user.name t
 echo a > "$R/f.txt"; echo .agy/ > "$R/.gitignore"; git -C "$R" add -A && git -C "$R" commit -qm i
-d3() { STUB="$1" AGY="$T/agy3" bash "$HERE/delegate.sh" --repo "${REPO:-$R}" --name g --brief "$T/brief.md" --tier simple "${@:2}" > "$T/out3.txt" 2>&1; echo $?; }
+B0="$(git -C "$R" rev-parse HEAD)"
+d3() { STUB="$1" AGY="$T/agy3" BRIEF_PATH="$T/brief.md" REAL="$R" bash "$HERE/delegate.sh" --repo "${REPO:-$R}" --name g --brief "$T/brief.md" --tier simple "${@:2}" > "$T/out3.txt" 2>&1; echo $?; }
+clean() { git -C "$R" checkout -q main 2>/dev/null || git -C "$R" checkout -q master; git -C "$R" reset -q --hard "$B0"; git -C "$R" clean -qfd; rm -rf "$R/.agy"; }
 check "relative --repo -> absolute --add-dir" 0 "$(cd "$T" && ARGS_OUT="$T/args.txt" REPO=rg d3 args >/dev/null; grep -c -- "--add-dir rg " "$T/args.txt")"
 check "null usage/duration does not crash"   0 "$(d3 nullusage)"
 check "report enum is validated -> 3"        3 "$(d3 badenum)"
 check "report required keys checked -> 3"    3 "$(d3 missing)"
-check "prints base sha"                      1 "$(d3 nullusage >/dev/null; grep -c "^base=$(git -C "$R" rev-parse HEAD)$" "$T/out3.txt")"
-check "worker commit is flagged"             1 "$(d3 commit >/dev/null; grep -c '^HEAD_MOVED' "$T/out3.txt")"
-git -C "$R" reset -q --hard HEAD~1
-check "read-only violation -> 7"             7 "$(d3 edit --read-only)"
-git -C "$R" checkout -q f.txt
+check "prints base sha"                      1 "$(d3 nullusage >/dev/null; grep -c "^base=$B0$" "$T/out3.txt")"
+# worker commits are undone, the change stays visible
+check "worker commit -> exit 0"              0 "$(d3 commit)"
+check "worker commit undone (HEAD = base)"   "$B0" "$(git -C "$R" rev-parse HEAD)"
+check "worker commit change kept, staged"    "f.txt" "$(git -C "$R" diff --cached --name-only)"
+check "worker commit is reported"            1 "$(grep -c '^HEAD_MOVED: worker committed' "$T/out3.txt")"
+clean
+check "worker switched branch -> 8"          8 "$(d3 branch)"
+clean
+# read-only: worker gets a throwaway copy
+check "read-only edit -> 7"                  7 "$(d3 edit --read-only)"
+check "read-only edit: real repo untouched"  "" "$(git -C "$R" status --porcelain)"
+check "read-only: throwaway copy removed"    1 "$(git -C "$R" worktree list | wc -l | tr -d ' ')"
+check "read-only edit in real repo -> 7"     7 "$(d3 edit_real --read-only)"
+clean
 check "read-only clean run -> 0"             0 "$(d3 nullusage --read-only)"
+check "read-only report paths -> real repo"  1 "$(d3 pwdpath --read-only >/dev/null; grep -c "\"$R/f.txt\"" "$T/out3.txt")"
+N="$T/nogit"; mkdir -p "$N"
+check "read-only outside git still runs"     0 "$(REPO="$N" d3 nullusage --read-only)"
+# control files are restored / quarantined
 mkdir -p "$R/.agy"; echo 'false' > "$R/.agy/verify.cmd"
 check "verify.cmd tamper -> 6"               6 "$(d3 tamper)"
-rm -f "$R/.agy/verify.cmd"
+check "verify.cmd tamper restored"           "false" "$(cat "$R/.agy/verify.cmd")"
+check "verify.cmd delete -> 6, restored"     "6 false" "$(d3 delctl) $(cat "$R/.agy/verify.cmd")"
+echo "do it" > "$T/brief.md"
+check "brief tamper -> 6, restored"          "6 do it" "$(d3 brief) $(cat "$T/brief.md")"
+check "new verify-NAME.cmd -> 6, moved aside" "6 no" "$(d3 newown) $([ -f "$R/.agy/verify-g.cmd" ] && echo yes || echo no)"
+check "new verify-other.cmd -> warn only"    "0 1" "$(d3 newother) $(grep -c '^CONTROL_FILE_NEW' "$T/out3.txt")"
+echo '{"phases":[1]}' > "$R/.agy/plan.json"
+check "plan.json change reported, exit 0"    "0 1" "$(d3 plan) $(grep -c '^PLAN_CHANGED' "$T/out3.txt")"
+clean
+# retired model with other error wording -> refresh and retry once
+check "retired model, other wording -> retry" "0 model=gemini-4-neon-low" "$(rm -rf "$T/cache"; GONE="$T/gone" d3 unknown) $(grep '^model=' "$T/out3.txt" | tail -1)"
 
 # pick-model --list agrees with --tier (nearest-effort fallback)
 check "pick --list matches --tier"  "gemini-4-hydrogen-high" "$(rm -rf "$T/cache"; MODELS='gemini-4-hydrogen-high\tH\n' AGY="$T/agy" bash "$HERE/pick-model.sh" --list 2>/dev/null | awk '$1=="complex"{print $2}')"
@@ -157,6 +194,15 @@ check "pick: bad user config ignored"   gemini-4-neon-low "$(AGY_DELEGATE_CONFIG
 # verify.sh: per-command timeout and CI=1
 mkdir -p "$T/slow/.agy"; printf 'sleep 5\n' > "$T/slow/.agy/verify.cmd"
 check "verify timeout -> 1"   1 "$(AGY_VERIFY_TIMEOUT=1s bash "$HERE/verify.sh" "$T/slow" >/dev/null 2>&1; echo $?)"
+# a child that keeps the output pipe open must be killed too, with every timer
+printf 'sleep 8 & sleep 8; true\n' > "$T/slow/.agy/verify.cmd"
+for tm in auto python; do
+  t0=$SECONDS; r=$(AGY_VERIFY_TIMER=$tm AGY_VERIFY_TIMEOUT=1s bash "$HERE/verify.sh" "$T/slow" 2>&1); rc=$?
+  check "verify timer=$tm kills the process group" "1 fast TIMEOUT" "$rc $([ $((SECONDS - t0)) -lt 6 ] && echo fast || echo slow) $(printf '%s' "$r" | grep -o 'TIMEOUT' | head -1)"
+done
+check "timeout.py passes exit code"   3 "$(python3 "$HERE/timeout.py" 5s bash -c 'exit 3'; echo $?)"
+check "timeout.py bad duration -> 1"  1 "$(python3 "$HERE/timeout.py" 5x true 2>/dev/null; echo $?)"
+printf 'sleep 5\n' > "$T/slow/.agy/verify.cmd"
 printf '[ "$CI" = 1 ]\n' > "$T/slow/.agy/verify.cmd"
 check "verify sets CI=1"      0 "$(bash "$HERE/verify.sh" "$T/slow" >/dev/null 2>&1; echo $?)"
 
@@ -169,5 +215,30 @@ check "re-add existing phase reuses it"     "$WF" "$(bash "$W" add "$G" pf 2>/de
 check "merge --into wrong branch -> 1"      1 "$(bash "$W" merge "$G" pf --into nope >/dev/null 2>&1; echo $?)"
 check "merge --into right branch -> 0"      0 "$(bash "$W" merge "$G" pf --into main >/dev/null 2>&1; echo $?)"
 bash "$W" remove "$G" pf >/dev/null
+# worktree dir lost (crash, manual rm) but branch agy/PHASE kept -> add reattaches it, work preserved
+WG=$(bash "$W" add "$G" pg); echo g >> "$WG/a.txt"; bash "$W" commit "$G" pg "g" >/dev/null
+rm -rf "$WG"
+check "re-add after lost dir reattaches"    "$WG" "$(bash "$W" add "$G" pg 2>/dev/null)"
+check "reattached branch keeps its commit"  "g" "$(tail -1 "$WG/a.txt")"
+bash "$W" remove "$G" pg --force >/dev/null
+
+# pick-model.sh: 10 workers refreshing an empty cache at once. Each `agy models` call prints lines of a
+# different length, slowly, so a shared temp file gets interleaved (the old code failed this every run).
+cat > "$T/agyslow" <<'EOF4'
+#!/usr/bin/env bash
+[ "$1" = models ] || exit 1
+pad=$(printf '%*s' $((RANDOM % 40)) '' | tr ' ' N)
+printf 'gemini-4-neon-medium\t%s\n' "$pad"; sleep 0.$((RANDOM % 5)); printf 'gemini-4-hydrogen-low\tH%s\n' "$pad"
+EOF4
+chmod +x "$T/agyslow"; pbad=0
+for run in 1 2 3; do
+  rm -rf "$T/cache"
+  for i in 1 2 3 4 5 6 7 8 9 10; do AGY="$T/agyslow" bash "$HERE/pick-model.sh" --tier moderate > "$T/par$i.txt" 2>/dev/null & done; wait
+  [ "$(cat "$T"/par*.txt | grep -c '^gemini-4-neon-medium$')" = 10 ] &&
+  [ "$(grep -Ec $'^gemini-4-(neon-medium\tN*|hydrogen-low\tHN*)$' "$T/cache/models.txt")" = 2 ] &&
+  [ "$(wc -l < "$T/cache/models.txt" | tr -d ' ')" = 2 ] &&
+  [ "$(ls "$T/cache" | grep -vc '^models.txt$')" = 0 ] || pbad=$((pbad+1))
+done
+check "parallel cache refresh: all picks ok, cache intact, no temp files (3 runs)" 0 "$pbad"
 
 [ $fails -eq 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

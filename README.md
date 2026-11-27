@@ -54,7 +54,7 @@ Lists follow the published ranking carbon > neon > hydrogen > 3.8-flash: weaker 
 ## Workflow
 1. Scope + acceptance criteria (optional read-only scout run on unfamiliar code)
 2. Rate the tier; the model + effort follow from the account's plan; one tier up after 2 failed rounds
-3. Git checkpoint → fill a brief template → `scripts/delegate.sh` (agy with a JSON-schema report, validated; records the base commit, flags worker commits, edits to Claude's `.agy/verify*.cmd`, and writes during `--read-only` scout runs)
+3. Git checkpoint → fill a brief template → `scripts/delegate.sh` (agy with a JSON-schema report, validated; undoes worker commits with a soft reset, restores Claude's `.agy/verify*.cmd`/`setup.cmd`/brief if the worker touches them, and runs `--read-only` scouts in a throwaway copy)
 4. Review: `scripts/verify.sh` (auto-detected or `.agy/verify.cmd` checks, run with `CI=1` and a time limit) + `git diff <base>` checklist; UI tasks add design critique + accessibility review
 5. Up to 3 fix rounds (`delegate.sh --resume <conversation_id>`), then stop and report
 6. Report: passed/not, tier → model, rounds, tokens, evidence
@@ -70,6 +70,8 @@ skills/agy-delegate/
   scripts/worktree.sh           add | commit | merge | remove | list phase worktrees
   scripts/verify.sh             runs the project's checks (npm/pnpm/yarn/bun, pytest/ruff, cargo, go, make)
   scripts/selftest.sh           self-check with a stub agy: bash scripts/selftest.sh
+  scripts/livetest.sh           check against the real, signed-in agy: bash scripts/livetest.sh --yes
+  scripts/timeout.py            time limit for verify.sh where GNU timeout is missing (macOS)
   schemas/report.schema.json    report Gemini must return
   config/models.json            (model, effort) fit order per tier
   references/                   tier guide, parallel mode, brief templates (feature/bugfix/refactor/ui/scout), fix request, review checklist

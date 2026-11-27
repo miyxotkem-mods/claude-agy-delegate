@@ -4,18 +4,25 @@ Claude stays the only decision maker (scope, split, tier, review, merge). Gemini
 Each step below is ordered by value per effort; each lists the change and how to know it works.
 
 ## v1.5 (done in this release): close the review holes
-- Review against the base commit (`base=`), not the working tree; flag `HEAD_MOVED` when a worker commits.
+- Review against the base commit (`base=`), not the working tree.
 - Report validated against `report.schema.json` (types, enums, required keys), not just `"status" in report`.
-- Control files in gitignored `.agy/` (`verify*.cmd`, `setup.cmd`) are hashed before/after a run: exit 6 if a worker edits them.
-- `--read-only` for scouts: exit 7 if the tree or HEAD changed (`--edits-only` alone still allowed edits).
-- `verify.sh`: `CI=1`, stdin closed, per-command timeout, `package.json` scripts read as JSON, `python3` fallback.
+- Control files (`.agy/verify*.cmd`, `setup.cmd`, the brief) are copied before a run and restored if a worker edits or deletes them; a new `verify.cmd`/`verify-NAME.cmd` is moved aside (exit 6). `plan.json` changes are shown as a diff.
+- Worker commits are undone with `git reset --soft <base>`; history rewrites / branch switches exit 8.
+- `--read-only` for scouts runs the worker in a throwaway detached worktree of HEAD (exit 7 if it edits anything).
+- `verify.sh`: `CI=1`, stdin closed, per-command timeout that kills the whole process group (GNU `timeout`, `gtimeout`, or bundled `timeout.py` on macOS), `package.json` scripts read as JSON, `python3` fallback.
+- bash 3.2 (macOS default): no empty-array expansions under `set -u`.
+- `livetest.sh`: checks the real agy (model list format, JSON fields, structured output, resume, unknown-model wording).
 - `worktree.sh`: refuses a dirty integration tree instead of a fake "CONFLICT"; `add` is resumable; `merge --into BRANCH`; setup log kept.
 - `pick-model.sh`: per-process cache temp file (parallel workers no longer race), `--list` shows the same pick as `--tier`, bad user config ignored with a message.
+
+Still open after v1.5: restore/rejection happens after the run, so a worker can still read and act on anything
+on disk while it runs (only a sandbox, item 9, fixes that); `CONTROL_FILE_NEW`/`PLAN_CHANGED` cannot tell a
+worker's write from Claude's own concurrent write, so they warn instead of reverting.
 
 ## v1.6: one orchestrator command for the whole team
 1. **`team.sh` driven by `.agy/plan.json`.** Commands: `status`, `next` (phases whose `depends_on` are merged and whose `owns` don't overlap a running phase), `launch PHASE`, `mark PHASE STATUS`. Claude still decides; the script just stops Claude from losing track after 5+ phases or a context compaction.
    Done when: an interrupted parallel run resumes from `team.sh status` alone.
-2. **Ownership check as a script, not a checklist line.** `worktree.sh check REPO PHASE` compares `git diff --name-only <base>` with the phase's `owns` globs; exit 8 lists offenders.
+2. **Ownership check as a script, not a checklist line.** `worktree.sh check REPO PHASE` compares `git diff --name-only <base>` with the phase's `owns` globs; exit 9 lists offenders.
 3. **Concurrency limit + quota backoff.** A lock directory caps live workers (default 3, `AGY_MAX_WORKERS`). On a rate-limit / quota message in `run-*.err`, wait and retry with jitter instead of failing the phase.
 4. **Baseline for pre-existing failures.** `verify.sh --save-baseline` / `--against-baseline`: a phase only fails on checks that were green on `base`.
 

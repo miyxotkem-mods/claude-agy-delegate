@@ -45,6 +45,7 @@ Projects that need dependencies in a fresh checkout: put the install command in 
 
 ## 4. Review each phase as it lands
 A phase branch still contains the *other* phases' unfinished work, so the full suite can fail there for reasons that are not this phase's fault. Before launching, write `<repo>/.agy/verify-<phase>.cmd` with the checks this phase must make pass (its tests, plus build/lint), and run the full `verify.sh "<repo>"` once to record which failures already exist.
+Don't edit an existing `.agy/verify*.cmd` or `setup.cmd` while any worker runs: each run restores those files to how they were when it started (that is what stops a worker from weakening its own checks), so your edit would be reverted and the run would exit 6. Adding a new `verify-<other>.cmd` is fine; it is only reported.
 In the phase's worktree:
 1. `verify.sh "$WT" --phase <phase>` (reads `verify-<phase>.cmd` from the main checkout) and the normal review checklist.
 2. `git -C "$WT" diff --name-only` must only match the phase's `owns`. Anything else → fix round, or revert those files if the change belongs to `integrate`.

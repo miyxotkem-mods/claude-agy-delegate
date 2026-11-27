@@ -4,10 +4,15 @@
 #                    [--model ID] [--resume CONVERSATION_ID] [--round N]
 #                    [--timeout 30m] [--edits-only] [--read-only] [--log-dir DIR]
 # Model: --model wins; else pick-model.sh picks the most fitting (model, effort) for --tier on this plan.
-# --read-only: the run must leave the working tree and HEAD untouched (scout runs); checked after the run.
-# Prints base=<sha> (HEAD before the run): review with `git diff <base>` so commits made by the worker still show.
+# --read-only: scout runs. The worker gets a throwaway worktree of HEAD (git repos), so the real checkout
+#   cannot change; any change it makes, there or in the real repo, is reported (exit 7).
+# Prints base=<sha> (HEAD before the run). Commits the worker makes on the same branch are undone with
+#   git reset --soft <base>, so everything it did shows in `git diff <base>` / `git status`.
+# Claude's control files (.agy/verify*.cmd, setup.cmd, this brief) are copied before the run and restored
+#   if the worker edits or deletes them; a new verify.cmd / verify-NAME.cmd is moved aside.
 # Exit: 0 ok · 1 usage · 2 agy failed/timed out · 3 no valid structured report
-#       6 worker changed Claude's control files (.agy/verify*.cmd, setup.cmd) · 7 --read-only run changed files
+#       6 worker touched control files (restored) · 7 --read-only run changed files
+#       8 worker rewrote history or switched branch (not undone; inspect git reflog)
 set -uo pipefail
 
 AGY="${AGY:-agy}"                      # override for tests
@@ -62,31 +67,57 @@ logdir="$(cd "$logdir" && pwd)"
 out="$logdir/run-$name-$round.json"
 err="$logdir/run-$name-$round.err"
 
-# Snapshot before the run: HEAD (worker commits must not hide changes), tree state (read-only check),
-# and Claude's control files, which live in gitignored .agy/ and so never show in the diff.
+# Snapshot before the run, kept outside the repo:
+# - HEAD and branch: worker commits are undone (soft reset) so the change stays reviewable as a diff
+# - tree state: --read-only check
+# - Claude's control files: .agy/ is gitignored, so edits there never show in the diff; they are restored
+snap="$(mktemp -d "${TMPDIR:-/tmp}/agy-delegate.XXXXXX")" || exit 1
+rwt=""
+cleanup() { [ -n "$rwt" ] && git -C "$repo" worktree remove --force "$rwt" >/dev/null 2>&1; rm -rf "$snap"; }
+trap cleanup EXIT
 is_git=""; git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 && is_git=1
-base=""; [ -n "$is_git" ] && base="$(git -C "$repo" rev-parse HEAD 2>/dev/null)"
+base="" branch0=""
+if [ -n "$is_git" ]; then
+  base="$(git -C "$repo" rev-parse -q --verify HEAD 2>/dev/null)"
+  branch0="$(git -C "$repo" symbolic-ref -q HEAD 2>/dev/null)"
+fi
 [ -n "$base" ] && echo "base=$base"
-tree_state() { [ -n "$is_git" ] && { git -C "$repo" status --porcelain --untracked-files=all -- . ':!.agy'; git -C "$repo" diff -- . ':!.agy'; } 2>/dev/null | cksum; }
-control_state() {
-  for d in "$repo/.agy" "$logdir"; do ls "$d"/verify*.cmd "$d"/setup.cmd 2>/dev/null; done | sort -u |
-    while IFS= read -r f; do printf '%s ' "$f"; cksum < "$f"; done
-}
-tree0="$(tree_state)"; ctl0="$(control_state)"
+tree_state() { [ -n "$is_git" ] && { git -C "$1" status --porcelain --untracked-files=all -- . ':!.agy'; git -C "$1" diff -- . ':!.agy'; } 2>/dev/null | cksum; }
+ctl_list() { for d in "$repo/.agy" "$logdir"; do ls "$d"/verify*.cmd "$d"/setup.cmd 2>/dev/null; done | sort -u; }
+ctl_list > "$snap/before.list"
+{ cat "$snap/before.list"; echo "$brief"; } | sort -u | { i=0; while IFS= read -r f; do
+  i=$((i+1)); cp -p "$f" "$snap/f$i" && printf '%s\t%s\n' "$i" "$f"; done; } > "$snap/manifest"
+plan=""; for d in "$logdir" "$repo/.agy"; do [ -f "$d/plan.json" ] && { plan="$d/plan.json"; cp -p "$plan" "$snap/plan.json"; break; }; done
+tree0="$(tree_state "$repo")"
+
+# --read-only: the worker gets a throwaway detached worktree of HEAD, so it cannot change the real checkout.
+workdir="$repo"
+if [ -n "$ro" ] && [ -n "$base" ]; then
+  rwt="$snap/ro-worktree"
+  if git -C "$repo" worktree add -q --detach "$rwt" "$base" >/dev/null 2>&1; then
+    workdir="$rwt"
+    [ -n "$(git -C "$repo" status --porcelain --untracked-files=no 2>/dev/null)" ] &&
+      echo "note: read-only run sees HEAD; uncommitted changes in $repo are not in its copy" >&2
+  else
+    rwt=""; echo "note: could not create a read-only worktree, checking for changes after the run instead" >&2
+  fi
+fi
 
 run_agy() {
   # shortcut: brief goes in argv, Windows caps a command line at ~32k chars; switch to --input-format stream-json if briefs grow that big
   args=(-p "$(cat "$brief")" --model "$model" --output-format json
-        --json-schema "$SCHEMA" --print-timeout "$tmo" --add-dir "$repo" "${mode[@]}")
+        --json-schema "$SCHEMA" --print-timeout "$tmo" --add-dir "$workdir" ${mode[@]+"${mode[@]}"})
   [ -n "$resume" ] && args=(-r "$resume" "${args[@]}")
-  (cd "$repo" && "$AGY" "${args[@]}") > "$out" 2> "$err"
+  (cd "$workdir" && "$AGY" "${args[@]}") > "$out" 2> "$err"
   rc=$?
 }
 run_agy
 
 # The plan dropped a model since `agy models` was cached (e.g. a retired family):
 # clear the cache, re-pick and retry once. Only for auto-picked models; agy fails this before any work.
-if [ $rc -ne 0 ] && [ -n "$picked" ] && grep -q "not recognized as a known model" "$err" 2>/dev/null; then
+# The wording of agy's error can change between versions: AGY_MODEL_ERROR_RE overrides the pattern.
+model_re="${AGY_MODEL_ERROR_RE:-not recognized as a known model|unknown model|invalid model|model[^.]*(not found|not available|unsupported|retired)}"
+if [ $rc -ne 0 ] && [ -n "$picked" ] && grep -Eiq "$model_re" "$err" "$out" 2>/dev/null; then
   echo "note: $model is no longer on this plan, refreshing the model list" >&2
   rm -f "${AGY_DELEGATE_CACHE:-$HOME/.cache/agy-delegate}/models.txt"
   pick
@@ -95,22 +126,64 @@ if [ $rc -ne 0 ] && [ -n "$picked" ] && grep -q "not recognized as a known model
 fi
 
 guard=0
-if [ "$ctl0" != "$(control_state)" ]; then
-  echo "CONTROL_FILES_CHANGED: the worker edited .agy/verify*.cmd or setup.cmd; restore them before verifying"; guard=6
+setg() { [ $guard -eq 0 ] && guard=$1; }
+
+# control files: restore edited/deleted ones, quarantine new verify files this worker could use to pass itself
+restored=()
+while IFS=$'\t' read -r i f; do
+  if [ ! -f "$f" ] || ! cmp -s "$snap/f$i" "$f"; then cp -p "$snap/f$i" "$f"; restored+=("$f"); fi
+done < "$snap/manifest"
+if [ ${#restored[@]} -gt 0 ]; then
+  echo "CONTROL_FILES_RESTORED: the worker edited or deleted these; restored from the pre-run copy:"
+  printf '    %s\n' "${restored[@]}"; setg 6
 fi
-if [ -n "$base" ]; then
-  head="$(git -C "$repo" rev-parse HEAD 2>/dev/null)"
-  [ "$head" != "$base" ] && echo "HEAD_MOVED: worker created commits $base..$head; review with git diff $base"
+while IFS= read -r f; do
+  case "$(basename "$f")" in
+    verify.cmd|"verify-$name.cmd")
+      mv -f "$f" "$f.rejected-$name-$round"
+      echo "CONTROL_FILE_REJECTED: $f appeared during the run; moved to $f.rejected-$name-$round"; setg 6 ;;
+    *) echo "CONTROL_FILE_NEW: $f appeared during the run; keep it only if you wrote it" ;;
+  esac
+done < <(ctl_list | comm -13 "$snap/before.list" -)
+if [ -n "$plan" ] && ! cmp -s "$snap/plan.json" "$plan" 2>/dev/null; then
+  echo "PLAN_CHANGED: $plan changed during the run (fine if you edited it yourself):"
+  diff -u "$snap/plan.json" "$plan" 2>/dev/null | tail -n +3 | head -30 | sed 's/^/    /'
 fi
-if [ -n "$ro" ] && [ -n "$is_git" ] && { [ "$tree0" != "$(tree_state)" ] || [ "${head:-$base}" != "$base" ]; }; then
-  echo "READ_ONLY_VIOLATION: the run changed files:"; git -C "$repo" status --porcelain -- . ':!.agy' | head -20 | sed 's/^/    /'
-  [ $guard -eq 0 ] && guard=7
+
+# worker commits: undo them with a soft reset (changes kept, staged; commits stay in the reflog)
+if [ -n "$base" ] && [ -z "$rwt" ]; then
+  head="$(git -C "$repo" rev-parse -q --verify HEAD 2>/dev/null)"
+  branch1="$(git -C "$repo" symbolic-ref -q HEAD 2>/dev/null)"
+  if [ "$head" != "$base" ]; then
+    if [ "$branch1" = "$branch0" ] && git -C "$repo" merge-base --is-ancestor "$base" "$head" 2>/dev/null &&
+       git -C "$repo" reset -q --soft "$base"; then
+      echo "HEAD_MOVED: worker committed $base..$head; undone with git reset --soft (changes kept staged, commits in reflog)"
+    else
+      echo "HEAD_MOVED: worker rewrote history or switched branch (${branch0:-detached} -> ${branch1:-detached} at $head); nothing undone, inspect git reflog"
+      setg 8
+    fi
+  fi
+fi
+
+if [ -n "$ro" ] && [ -n "$is_git" ]; then
+  changed=""
+  [ "$tree0" != "$(tree_state "$repo")" ] && changed="$repo"
+  [ -n "$base" ] && [ "$(git -C "$repo" rev-parse -q --verify HEAD)" != "$base" ] && changed="$repo"
+  [ -n "$rwt" ] && { [ -n "$(git -C "$rwt" status --porcelain --untracked-files=all 2>/dev/null)" ] ||
+                     [ "$(git -C "$rwt" rev-parse HEAD 2>/dev/null)" != "$base" ]; } && changed="${changed:-$rwt}"
+  if [ -n "$changed" ]; then
+    echo "READ_ONLY_VIOLATION: the run changed files in $changed:"
+    git -C "$changed" status --porcelain -- . ':!.agy' | head -20 | sed 's/^/    /'
+    [ "$changed" = "$rwt" ] && echo "    (only in the throwaway copy; the real checkout is untouched)"
+    setg 7
+  fi
 fi
 
 # Windows consoles default to cp1252; reports often contain non-ASCII (e.g. Vietnamese)
-PYTHONIOENCODING=utf-8 "$PY" - "$out" "$rc" "$err" "$SCHEMA" "$guard" <<'EOF'
+PYTHONIOENCODING=utf-8 "$PY" - "$out" "$rc" "$err" "$SCHEMA" "$guard" "$rwt" "$repo" <<'EOF'
 import json, sys
 out, rc, err, schema_path, guard = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], int(sys.argv[5])
+rwt, repo = sys.argv[6], sys.argv[7]
 def tail(path):
     try: return open(path, encoding="utf-8", errors="replace").read()[-1500:]
     except OSError: return ""
@@ -150,6 +223,8 @@ if bad:
     print("NO_STRUCTURED_REPORT " + "; ".join(bad[:5]))
     print(str(d.get("response") or "")[-1500:])
     sys.exit(3)
-print("report=" + json.dumps(s, ensure_ascii=False))
+rep = json.dumps(s, ensure_ascii=False)
+if rwt: rep = rep.replace(json.dumps(rwt)[1:-1], json.dumps(repo)[1:-1])  # paths in the throwaway copy -> real repo
+print("report=" + rep)
 sys.exit(guard)
 EOF
