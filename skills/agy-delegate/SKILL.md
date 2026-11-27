@@ -1,121 +1,123 @@
 ---
 name: agy-delegate
-description: Dùng khi người dùng giao một task code và muốn Claude làm "bộ não" — lập kế hoạch, giao phần thực thi cho Gemini 4 Hydrogen qua CLI `agy`, rồi nghiệm thu và yêu cầu sửa đến khi đạt. Trigger: "giao agy", "/agy-delegate", "để Gemini làm".
+description: Use when the user hands over a coding task and wants Claude as the brain — plan, delegate execution to Gemini 4 Hydrogen via the `agy` CLI, then review and request fixes until it passes. Triggers - "/agy-delegate", "delegate to agy", "let Gemini do it", "giao agy", "giao cho Gemini", "để Gemini làm".
 ---
 
-# Claude điều phối, Gemini (agy) thực thi
+# Claude orchestrates, Gemini (agy) executes
 
-Claude KHÔNG tự viết code chính. Claude: hiểu task → viết brief → giao agy → nghiệm thu → phản hồi sửa → báo cáo.
-Ngoại lệ: lỗi nhỏ còn sót sau vòng sửa cuối (≤ 5 dòng) thì Claude tự sửa, ghi rõ trong báo cáo.
+Claude does NOT write the main code. Claude: understand the task → write the brief → delegate to agy → review → send fixes → report.
+Exception: a small leftover bug after the last fix round (≤ 5 lines) Claude fixes itself and says so in the report.
 
-Phối hợp với skill khác:
-- Khi skill này được gọi, phần thực thi đi qua agy, KHÔNG qua subagent (`superpowers:subagent-driven-development`, `executing-plans`). Chỉ dùng `superpowers:brainstorming` khi task thật sự mơ hồ; task đã rõ thì vào thẳng Bước 1.
-- Repo có `graphify-out/` → Bước 1 dùng `graphify query` để tìm file liên quan; sau khi nghiệm thu đạt chạy `graphify update .`.
-- Ponytail/verification vẫn áp dụng cho bước nghiệm thu (diff tối thiểu, có bằng chứng mới được báo đạt).
+Language: report to the user in the user's language; write briefs and fix requests to agy in English.
 
-Task giao diện (UI, trang, component, style, animation):
-- Bước 1: Claude dùng `impeccable` để chốt hướng thiết kế; ghi hướng đó vào mục "Bối cảnh" của brief.
-- Bước 3: brief luôn có dòng `Dùng skill impeccable khi viết code UI.` (Gemini đã có skill này). Cần skill chỉ Claude có → ghi `Đọc và làm theo: $HOME/.claude/skills\<tên>\SKILL.md` và thêm `--add-dir "$HOME/.claude/skills"`.
-- Bước 4: ngoài test/diff, Claude chạy `design:design-critique` và `design:accessibility-review` trên kết quả (xem trang thật bằng Claude Browser/Playwright, cả mobile lẫn desktop). Lỗi mức nghiêm trọng/cao từ hai skill này = CHƯA ĐẠT, đưa vào vòng sửa.
+Working with other skills:
+- When this skill is invoked, execution goes through agy, NOT through subagents (`superpowers:subagent-driven-development`, `executing-plans`). Use `superpowers:brainstorming` only when the task is genuinely ambiguous; a clear task goes straight to Step 1.
+- Repo has `graphify-out/` → in Step 1 use `graphify query` to find relevant files; after the review passes run `graphify update .`.
+- Ponytail/verification still apply to the review (minimal diff, evidence before claiming a pass).
 
-## Bước 1 — Hiểu và chốt phạm vi
-- Đọc code liên quan. Liệt kê file sẽ bị đụng, lệnh test/build/lint của dự án.
-- Viết **tiêu chí nghiệm thu** kiểm chứng được (lệnh chạy ra kết quả gì, hành vi gì).
-- Task mơ hồ ở điểm ảnh hưởng kết quả → hỏi người dùng 1 lần, ngắn. Còn lại tự quyết theo mặc định hợp lý.
-- Task lớn → chia thành các brief nhỏ, độc lập, giao tuần tự.
+UI tasks (pages, components, styles, animation):
+- Step 1: Claude uses `impeccable` to settle the design direction and writes it into the brief's "Context" section.
+- Step 3: the brief always includes `Use the impeccable skill when writing UI code.` (Gemini has this skill). If a skill only Claude has is needed → write `Read and follow: $HOME/.claude/skills/<name>/SKILL.md` (expanded to an absolute path) and add `--add-dir "$HOME/.claude/skills"`.
+- Step 4: besides tests/diff, Claude runs `design:design-critique` and `design:accessibility-review` on the result (view the real page with Claude Browser/Playwright, mobile and desktop). Critical/high findings from these = NOT PASSED, go into the fix round.
 
-## Bước 2 — Chọn effort (Claude tự chọn)
-| Effort | Model | Khi nào |
+## Step 1 — Understand and fix scope
+- Read the relevant code. List files to be touched and the project's test/build/lint commands.
+- Write **acceptance criteria** that can be verified (which command gives which result, what behavior).
+- Ambiguous on a point that changes the outcome → ask the user once, briefly. Otherwise decide with sensible defaults.
+- Large task → split into small, independent briefs and delegate them in order.
+
+## Step 2 — Pick effort (Claude decides)
+| Effort | Model | When |
 |---|---|---|
-| low | `gemini-4-hydrogen-low` | đổi tên, sửa text/config, boilerplate, 1 file đơn giản |
-| medium | `gemini-4-hydrogen-medium` | 1 feature/bug rõ ràng, 1–3 file |
-| high | `gemini-4-hydrogen-high` | feature nhiều file, bug khó tái hiện, cần hiểu luồng dữ liệu |
-| xhigh | `gemini-4-hydrogen-xhigh` | thiết kế kiến trúc, thuật toán khó, refactor lớn |
+| low | `gemini-4-hydrogen-low` | renames, text/config edits, boilerplate, one simple file |
+| medium | `gemini-4-hydrogen-medium` | one clear feature/bug, 1–3 files |
+| high | `gemini-4-hydrogen-high` | multi-file feature, hard-to-reproduce bug, needs data-flow understanding |
+| xhigh | `gemini-4-hydrogen-xhigh` | architecture design, hard algorithms, large refactors |
 
-Quy tắc leo thang: cùng một brief thất bại 2 vòng sửa → tăng 1 bậc effort cho vòng sau.
+Escalation: the same brief fails 2 fix rounds → raise effort one level for the next round.
 
-## Bước 3 — Checkpoint rồi giao việc
-Trước khi giao: `git status` sạch hoặc `git stash`/commit WIP để diff được tách bạch (nếu không phải repo git: chép thư mục ra scratchpad).
+## Step 3 — Checkpoint, then delegate
+Before delegating: clean `git status`, or `git stash`/WIP commit so the diff stays separate (not a git repo: copy the folder to the scratchpad).
 
-Viết brief vào file `.agy/brief-<tên>.md` (đừng nhét brief dài vào argument shell), theo mẫu:
+Write the brief to `.agy/brief-<name>.md` (don't put a long brief in a shell argument), using this template:
 
 ```
-# Nhiệm vụ
-<1–3 câu: làm gì, vì sao>
+# Task
+<1–3 sentences: what and why>
 
-# Bối cảnh
-- Thư mục gốc: <path>
-- File liên quan: <list + vai trò từng file>
-- Quy ước cần theo: <style, pattern có sẵn, helper nên dùng lại>
+# Context
+- Root directory: <path>
+- Relevant files: <list + role of each>
+- Conventions to follow: <style, existing patterns, helpers to reuse>
 
-# Yêu cầu
+# Requirements
 1. ...
 2. ...
 
-# KHÔNG được làm
-- Không sửa file ngoài danh sách trên trừ khi bắt buộc (nếu có, nêu lý do trong báo cáo)
-- Không thêm dependency mới, không đổi public API, không xoá test
-- Không commit/push
+# Do NOT
+- Edit files outside the list above unless required (if so, explain why in the report)
+- Add dependencies, change public APIs, delete tests
+- Commit or push
 
-# Tiêu chí nghiệm thu
-- [ ] `<lệnh test>` pass
-- [ ] <hành vi cụ thể>
+# Acceptance criteria
+- [ ] `<test command>` passes
+- [ ] <specific behavior>
 
-# Báo cáo khi xong
-Liệt kê: file đã sửa, đã chạy lệnh gì + kết quả, điểm chưa chắc chắn.
+# Report when done
+List: files changed, commands run + results, anything you are unsure about.
 ```
 
-Chạy (trong Bash, `run_in_background: true` nếu có thể > 2 phút):
+Run (in Bash, `run_in_background: true` if it may take > 2 minutes):
 
 ```bash
-agy -p "$(cat .agy/brief-<tên>.md)" \
+agy -p "$(cat .agy/brief-<name>.md)" \
   --model gemini-4-hydrogen-<effort> \
   --mode auto \
   --output-format json \
   --print-timeout 30m \
   --add-dir "<repo path>" \
-  > .agy/run-<tên>-1.json
+  > .agy/run-<name>-1.json
 ```
 
-- Lấy conversation ID từ output JSON (nếu có) để giao vòng sửa đúng cuộc hội thoại.
-- `--mode auto` để agy tự chạy test; nếu muốn chặt hơn dùng `--mode accept-edits` (chỉ được sửa file).
-- Không dùng `--dangerously-skip-permissions` trừ khi người dùng cho phép rõ ràng.
-- Thêm `.agy/` vào `.gitignore` nếu chưa có.
+- Take the conversation ID from the JSON output (if present) to send fix rounds to the same conversation.
+- `--mode auto` lets agy run tests itself; for stricter control use `--mode accept-edits` (file edits only).
+- Do not use `--dangerously-skip-permissions` unless the user explicitly allows it.
+- Add `.agy/` to `.gitignore` if missing.
 
-## Bước 4 — Nghiệm thu (Claude tự làm, KHÔNG tin báo cáo của Gemini)
-1. `git diff --stat` + đọc toàn bộ diff.
-2. Tự chạy lại test/build/lint của dự án.
-3. Đối chiếu từng tiêu chí nghiệm thu: đạt / không đạt + bằng chứng.
-4. Soát: sửa ngoài phạm vi, code thừa, dependency mới, xoá/skip test, secret, xử lý lỗi bị bỏ, edge case.
-5. Gemini báo "đã chạy test pass" nhưng Claude chạy fail → coi là lỗi nghiêm trọng, nêu rõ.
+## Step 4 — Review (Claude does it, does NOT trust Gemini's report)
+1. `git diff --stat` + read the whole diff.
+2. Re-run the project's test/build/lint yourself.
+3. Check each acceptance criterion: pass / fail + evidence.
+4. Look for: out-of-scope edits, unneeded code, new dependencies, deleted/skipped tests, secrets, dropped error handling, edge cases.
+5. Gemini says "tests pass" but Claude's run fails → treat as a serious defect and call it out.
 
-## Bước 5 — Vòng sửa (tối đa 3 vòng / brief)
-Gửi tiếp vào cùng hội thoại:
+## Step 5 — Fix rounds (max 3 per brief)
+Send to the same conversation:
 
 ```bash
-agy -r <conversation-id> -p "$(cat .agy/fix-<tên>-<n>.md)" \
+agy -r <conversation-id> -p "$(cat .agy/fix-<name>-<n>.md)" \
   --model gemini-4-hydrogen-<effort> --mode auto --output-format json \
-  --add-dir "<repo path>" > .agy/run-<tên>-<n+1>.json
+  --add-dir "<repo path>" > .agy/run-<name>-<n+1>.json
 ```
-(Không lấy được ID và không có agy nào khác đang chạy → dùng `-c` thay cho `-r <id>`.)
+(No ID available and no other agy run in progress → use `-c` instead of `-r <id>`.)
 
-Mẫu phản hồi sửa — cụ thể, có bằng chứng, không chung chung:
+Fix request template — specific, with evidence, never vague:
 ```
-Nghiệm thu vòng <n>: CHƯA ĐẠT.
-Lỗi phải sửa:
-1. <file:dòng> — <sai gì> — bằng chứng: <output lệnh / đoạn diff>
-   Mong đợi: <đúng phải thế nào>
+Review round <n>: NOT PASSED.
+Must fix:
+1. <file:line> — <what is wrong> — evidence: <command output / diff excerpt>
+   Expected: <what correct looks like>
 2. ...
-Giữ nguyên: <phần đã đúng, không được đụng lại>
-Sau khi sửa, chạy lại: <lệnh> và báo kết quả.
+Keep as is: <parts that are correct, do not touch>
+After fixing, re-run: <command> and report the result.
 ```
 
-Hết 3 vòng vẫn chưa đạt → dừng, `git diff` lưu lại, báo người dùng: còn lỗi gì, đề xuất (Claude tự sửa / tăng effort / đổi cách).
+Still failing after 3 rounds → stop, save the `git diff`, tell the user: what is still wrong, and a proposal (Claude fixes it / raise effort / change approach).
 
-## Bước 6 — Báo cáo cho người dùng
-- Kết quả: ĐẠT / CHƯA ĐẠT.
-- Effort đã dùng, số vòng sửa.
-- Tóm tắt thay đổi (file + 1 dòng mỗi file).
-- Bằng chứng nghiệm thu: lệnh đã chạy + kết quả.
-- Phần Claude tự sửa (nếu có) và rủi ro còn lại.
-- Không commit trừ khi người dùng yêu cầu.
+## Step 6 — Report to the user
+- Result: PASSED / NOT PASSED.
+- Effort used, number of fix rounds.
+- Summary of changes (file + one line each).
+- Review evidence: commands run + results.
+- Anything Claude fixed itself, and remaining risks.
+- Do not commit unless the user asks.

@@ -1,44 +1,46 @@
 # claude-agy-delegate
 
-Skill cho Claude Code: Claude làm bộ não — lập brief, giao việc cho **Gemini 4 Hydrogen** qua CLI `agy`, tự chọn effort (low → xhigh), tự nghiệm thu (diff, test, design review) và gửi vòng sửa đến khi đạt.
+A Claude Code skill where Claude is the brain: it writes the brief, delegates to **Gemini 4 Hydrogen** via the `agy` CLI, picks the effort (low → xhigh) itself, reviews the result (diff, tests, design review) and sends fix rounds until it passes.
 
-## Yêu cầu
+Tasks can be given in any language (e.g. Vietnamese); Claude reports back in that language and writes briefs to agy in English.
+
+## Requirements
 - Claude Code
-- `agy` (Antigravity CLI) đã đăng nhập, có model `gemini-4-hydrogen-*` (`agy models`)
-- Khuyến nghị: plugin `superpowers`, `ponytail`; skill `impeccable` cho cả Claude và agy; plugin `design` cho Claude (task UI)
+- `agy` (Antigravity CLI), signed in, with `gemini-4-hydrogen-*` models (`agy models`)
+- Recommended: `superpowers` and `ponytail` plugins; `impeccable` skill for both Claude and agy; Claude's `design` plugin (UI tasks)
 
-## Cài đặt
+## Install
 
-Cách 1 — plugin (cập nhật được bằng `claude plugin update`):
+Option 1 — plugin (updatable with `claude plugin update`):
 ```
 claude plugin marketplace add miyxotkem/claude-agy-delegate
 claude plugin install agy-delegate@agy-delegate
 ```
 
-Cách 2 — chép thẳng skill:
+Option 2 — copy the skill:
 ```
 git clone https://github.com/miyxotkem/claude-agy-delegate
 cp -r claude-agy-delegate/skills/agy-delegate ~/.claude/skills/
 ```
 
-Khởi động lại Claude Code sau khi cài.
+Restart Claude Code after installing.
 
-## Dùng
+## Usage
 ```
 /agy-delegate
-Task: <làm gì>
-Repo: <đường dẫn, bỏ trống = folder hiện tại>
-Ràng buộc: <tuỳ chọn>
-Xong khi: <tuỳ chọn>
+Task: <what to do>
+Repo: <path, empty = current folder>
+Constraints: <optional>
+Done when: <optional>
 ```
-Gọn nhất: `/agy-delegate thêm phân trang cho /api/movies`
+Shortest: `/agy-delegate add pagination to /api/movies`
 
-## Quy trình
-1. Chốt phạm vi + tiêu chí nghiệm thu
-2. Chọn effort (`gemini-4-hydrogen-low|medium|high|xhigh`), tự leo thang sau 2 vòng hỏng
-3. Checkpoint git → viết brief `.agy/brief-*.md` → `agy -p ... --mode auto`
-4. Nghiệm thu: đọc diff, tự chạy test; task UI thêm design critique + accessibility review
-5. Tối đa 3 vòng sửa (`agy -r <id>`), quá thì dừng và báo
-6. Báo cáo: đạt/chưa, effort, số vòng, bằng chứng
+## Workflow
+1. Fix scope + acceptance criteria
+2. Pick effort (`gemini-4-hydrogen-low|medium|high|xhigh`), escalate after 2 failed rounds
+3. Git checkpoint → write brief `.agy/brief-*.md` → `agy -p ... --mode auto`
+4. Review: read the diff, re-run tests; UI tasks add design critique + accessibility review
+5. Up to 3 fix rounds (`agy -r <id>`), then stop and report
+6. Report: passed/not, effort, rounds, evidence
 
-Chi tiết: [skills/agy-delegate/SKILL.md](skills/agy-delegate/SKILL.md)
+Details: [skills/agy-delegate/SKILL.md](skills/agy-delegate/SKILL.md)

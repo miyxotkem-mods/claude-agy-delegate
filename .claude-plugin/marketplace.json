@@ -1,8 +1,8 @@
 {
   "name": "agy-delegate",
-  "description": "Skill giao việc Claude → Gemini qua agy.",
+  "description": "Claude to Gemini delegation via agy.",
   "owner": { "name": "miyxotkem" },
   "plugins": [
-    { "name": "agy-delegate", "source": "./", "description": "Claude điều phối, Gemini (agy) thực thi, Claude nghiệm thu." }
+    { "name": "agy-delegate", "source": "./", "description": "Claude plans, Gemini (agy) executes, Claude reviews." }
   ]
 }
