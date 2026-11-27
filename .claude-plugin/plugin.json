@@ -1,6 +1,6 @@
 {
   "name": "agy-delegate",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Claude orchestrates: delegates to Gemini 4 Hydrogen via agy, picks effort, reviews and requests fixes.",
   "author": { "name": "miyxotkem" }
 }

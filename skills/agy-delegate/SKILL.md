@@ -1,6 +1,6 @@
 ---
 name: agy-delegate
-description: Use when the user hands over a coding task and wants Claude as the brain — plan, delegate execution to Gemini 4 Hydrogen via the `agy` CLI, then review and request fixes until it passes. Triggers - "/agy-delegate", "delegate to agy", "let Gemini do it", "giao agy", "giao cho Gemini", "để Gemini làm".
+description: Use ONLY when the user explicitly asks to hand work to Gemini / agy, or for Claude to orchestrate while Gemini executes — then Claude plans, delegates via the `agy` CLI, reviews and requests fixes until it passes. Triggers - "/agy-delegate", "delegate to agy", "let Gemini do it", "giao agy", "giao cho Gemini", "để Gemini làm". Do NOT use for ordinary coding requests that don't mention agy or Gemini; Claude does those itself.
 ---
 
 # Claude commands, Gemini (agy) executes
