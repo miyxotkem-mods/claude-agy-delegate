@@ -36,11 +36,23 @@ Done when: <optional>
 Shortest: `/agy-delegate add pagination to /api/movies`
 
 ## Workflow
-1. Fix scope + acceptance criteria
+1. Scope + acceptance criteria
 2. Pick effort (`gemini-4-hydrogen-low|medium|high|xhigh`), escalate after 2 failed rounds
-3. Git checkpoint → write brief `.agy/brief-*.md` → `agy -p ... --mode auto`
-4. Review: read the diff, re-run tests; UI tasks add design critique + accessibility review
-5. Up to 3 fix rounds (`agy -r <id>`), then stop and report
-6. Report: passed/not, effort, rounds, evidence
+3. Git checkpoint → fill a brief template → `scripts/delegate.sh` (agy with a JSON-schema report)
+4. Review: `scripts/verify.sh` (auto-detected or `.agy/verify.cmd` checks) + diff checklist; UI tasks add design critique + accessibility review
+5. Up to 3 fix rounds (`delegate.sh --resume <conversation_id>`), then stop and report
+6. Report: passed/not, effort, rounds, tokens, evidence
+
+## Layout
+```
+skills/agy-delegate/
+  SKILL.md                      the workflow Claude follows
+  scripts/delegate.sh           one agy round → conversation_id + structured report
+  scripts/verify.sh             runs the project's checks (npm/pnpm/yarn/bun, pytest/ruff, cargo, go, make)
+  scripts/selftest.sh           self-check with a stub agy: bash scripts/selftest.sh
+  schemas/report.schema.json    report Gemini must return
+  references/                   effort guide, brief templates (feature/bugfix/refactor/ui), fix request, review checklist
+```
+Scripts need bash (Git Bash on Windows) and Python 3.
 
 Details: [skills/agy-delegate/SKILL.md](skills/agy-delegate/SKILL.md)

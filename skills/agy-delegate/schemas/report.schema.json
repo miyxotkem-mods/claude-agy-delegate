@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "properties": {
+    "status": { "type": "string", "enum": ["done", "partial", "blocked"] },
+    "files_changed": { "type": "array", "items": { "type": "string" } },
+    "commands_run": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "cmd": { "type": "string" },
+          "result": { "type": "string" }
+        },
+        "required": ["cmd", "result"]
+      }
+    },
+    "out_of_scope_edits": { "type": "array", "items": { "type": "string" } },
+    "unsure": { "type": "array", "items": { "type": "string" } },
+    "summary": { "type": "string" }
+  },
+  "required": ["status", "files_changed", "commands_run", "out_of_scope_edits", "unsure", "summary"]
+}
