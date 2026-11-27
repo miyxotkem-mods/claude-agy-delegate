@@ -15,7 +15,7 @@ while [ $# -gt 0 ]; do
     *) echo "unknown arg: $1" >&2; exit 1 ;;
   esac
 done
-[ -n "$yes" ] || { echo "This sends ~4 short requests to agy (uses your quota). Re-run with --yes." >&2; exit 1; }
+[ -n "$yes" ] || { echo "This sends ~6 short requests to agy (uses your quota). Re-run with --yes." >&2; exit 1; }
 command -v "$AGY" >/dev/null 2>&1 || { echo "agy not found on PATH" >&2; exit 1; }
 
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
@@ -66,6 +66,17 @@ case $rc in
   7) pass "--read-only caught an edit by the scout (the guard works; the model ignored the brief)" ;;
   *) fail "--read-only scout run (exit $rc)" "$(tail -10 "$T/r3.txt")" ;;
 esac
+
+# 5b. ask.sh: answer schema over an outside file
+mkdir -p "$T/docs"; printf 'The deploy window is Tuesday 14:00 UTC.\n' > "$T/docs/ops.md"
+bash "$HERE/ask.sh" --repo "$R" --name liveask --question "When is the deploy window? Cite the file." --include "$T/docs" > "$T/ask.txt" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -qi 'tuesday' "$T/ask.txt" && pass "ask.sh answers with the answer schema" || fail "ask.sh answers with the answer schema (exit $rc)" "$(tail -15 "$T/ask.txt")"
+
+# 5c. review.sh: review schema on an uncommitted change
+printf 'import os\ndef run(cmd):\n    os.system("sh -c " + cmd)\n' > "$R/runner.py"
+bash "$HERE/review.sh" --repo "$R" --name liverev --focus security > "$T/rev.txt" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -q '^verdict=' "$T/rev.txt" && pass "review.sh returns findings with the review schema" || fail "review.sh returns findings with the review schema (exit $rc)" "$(tail -15 "$T/rev.txt")"
+rm -f "$R/runner.py"
 
 # 5. wording of agy's unknown-model error vs the pattern delegate.sh uses for the retired-model retry
 re="${AGY_MODEL_ERROR_RE:-$(sed -n 's/.*AGY_MODEL_ERROR_RE:-\(.*\)}"$/\1/p' "$HERE/delegate.sh")}"

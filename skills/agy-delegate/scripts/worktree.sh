@@ -6,6 +6,7 @@
 #   worktree.sh commit REPO PHASE MSG → commits everything in the phase worktree (after Claude's review)
 #   worktree.sh merge  REPO PHASE [--into BRANCH] → merges agy/PHASE into REPO's current branch (--no-ff);
 #                                      --into refuses if the current branch is not BRANCH
+#   worktree.sh land   REPO PHASE MSG → commit (if needed) + merge + remove: lands a reviewed --worktree run
 #   worktree.sh remove REPO PHASE [--force]   (--force also drops an unmerged branch)
 #   worktree.sh list   REPO
 # Worktrees live beside the repo in REPO.agy-wt/PHASE, outside the repo so test runners don't pick them up.
@@ -15,7 +16,7 @@
 set -uo pipefail
 
 cmd="${1:-}" repo="${2:-}" phase="${3:-}"
-[ -n "$cmd" ] && [ -n "$repo" ] || { sed -n '3,11p' "$0" >&2; exit 1; }
+[ -n "$cmd" ] && [ -n "$repo" ] || { sed -n '3,12p' "$0" >&2; exit 1; }
 repo="$(cd "$repo" && pwd)" || exit 1
 git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 || { echo "not a git repo: $repo" >&2; exit 1; }
 need_phase() {
@@ -31,7 +32,7 @@ case "$cmd" in
     if [ -d "$wt" ] && [ "$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null)" = "$br" ]; then
       echo "note: $wt already exists on $br, reusing it" >&2; echo "$wt"; exit 0
     fi
-    [ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ] || {
+    [ -n "${AGY_WT_ALLOW_DIRTY:-}" ] || [ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ] || {
       echo "commit or stash changes in $repo first; workers branch from HEAD" >&2; exit 1; }
     if git -C "$repo" rev-parse -q --verify "refs/heads/$br" >/dev/null; then
       git -C "$repo" worktree prune
@@ -81,6 +82,18 @@ case "$cmd" in
       printf '%s\n' "$mout" | head -5 | sed 's/^/    /' >&2
       exit 1
     fi
+    ;;
+  land)
+    need_phase
+    msg="${4:?commit message required}"
+    [ -d "$wt" ] || { echo "no worktree $wt" >&2; exit 1; }
+    if [ -n "$(git -C "$wt" status --porcelain --untracked-files=normal)" ]; then
+      git -C "$wt" add -A && git -C "$wt" commit -q -m "$msg" || { echo "commit failed in $wt" >&2; exit 1; }
+    fi
+    [ -n "$(git -C "$repo" status --porcelain --untracked-files=no)" ] && {
+      echo "uncommitted changes in $repo: commit them, or git stash; worktree.sh land …; git stash pop" >&2; exit 1; }
+    bash "$0" merge "$repo" "$phase" || exit $?
+    bash "$0" remove "$repo" "$phase" >/dev/null && echo "LANDED $br"
     ;;
   remove)
     need_phase

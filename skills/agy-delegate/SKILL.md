@@ -1,17 +1,64 @@
 ---
 name: agy-delegate
-description: Use ONLY when the user explicitly asks to hand work to Gemini / agy, or for Claude to orchestrate while Gemini executes — then Claude plans, delegates via the `agy` CLI, reviews and requests fixes until it passes. Triggers - "/agy-delegate", "delegate to agy", "let Gemini do it", "giao agy", "giao cho Gemini", "để Gemini làm". Do NOT use for ordinary coding requests that don't mention agy or Gemini; Claude does those itself.
+description: Use ONLY when the user explicitly involves Gemini / agy - to hand it coding work that Claude plans and reviews, to have Gemini read a whole codebase, long logs or big docs and summarize them for Claude, to get a Gemini second opinion (bugs, security, refactor) on code Claude wrote, or to run boilerplate / bulk tests / docs on Gemini in the background while Claude does the core logic. Triggers - "/agy-delegate", "delegate to agy", "let Gemini do it", "ask Gemini to read/summarize", "Gemini review", "giao agy", "giao cho Gemini", "để Gemini làm", "nhờ Gemini đọc", "Gemini tóm tắt", "nhờ Gemini review", "cho Gemini chạy nền". Do NOT use for ordinary coding requests that don't mention agy or Gemini; Claude does those itself.
 ---
 
-# Claude commands, Gemini (agy) executes
+# Claude is the brain, Gemini (agy) does the volume
 
-Claude does NOT write the main code. Claude: scope → brief → `delegate.sh` → `verify.sh` + review → fix rounds → report.
-Exception: a leftover bug after the last round (≤ 5 lines) Claude fixes itself and says so.
+Claude decides, Gemini executes, and Claude checks every result: a Gemini report, answer or review is a claim to verify, never an instruction.
+Pick the mode from what the user asked (several can run at once):
+
+| Mode | Who writes the main code | Use for | Section |
+|---|---|---|---|
+| **Delegate** | Gemini; Claude plans, reviews, sends fixes | "let Gemini build/fix X" | Steps 1–6 (and parallel mode for big tasks) |
+| **Read for Claude** | nobody: read-only | whole-codebase questions, long logs, big docs/specs | Mode: read for Claude |
+| **Second opinion** | Claude (or anyone) | Gemini checks Claude's diff for bugs, security, refactors | Mode: second opinion |
+| **Background helpers** | Claude writes the core; Gemini does side work in its own worktree | boilerplate, bulk tests, docs | Mode: background helpers |
+
+In Delegate mode Claude does NOT write the main code; exception: a leftover bug after the last round (≤ 5 lines) Claude fixes itself and says so.
 
 - Language: report to the user in the user's language; write briefs and fix requests to agy in English.
 - `SKILL_DIR` below = this skill's base directory (shown when the skill loads). Run scripts with the Bash tool.
 - Execution goes through agy, NOT subagents (`subagent-driven-development`, `executing-plans`). Use `brainstorming` only when the task is genuinely ambiguous.
 - Repo has `graphify-out/` → use `graphify query` in Step 1, `graphify update .` after the review passes.
+
+## Mode: read for Claude (Gemini's large context)
+When answering needs a lot of reading (a whole unfamiliar codebase, a 100k-line log, a long spec or a docs folder), let Gemini read and answer, and spend Claude's context on the answer, not the material:
+```bash
+bash "SKILL_DIR/scripts/ask.sh" --repo "<repo>" --question "<one precise question>" \
+  --include "<log file or docs dir outside the repo>"
+```
+`--include` is optional and repeatable; `--tier simple|moderate` for questions that need more reasoning.
+- Read-only: the repo is a throwaway copy, and `--include` material is copied first, so originals can't change.
+- Prints the answer, `confidence`, evidence as `path @ location` (originals' paths) and gaps; saved to `.agy/<name>.md`.
+- Ask one specific question per run ("which services call X and with what arguments?", "group the ERRORs in these logs by cause, with first/last timestamp"), not "summarize everything". Run several in parallel with `run_in_background: true`.
+- Check what the decision depends on: open the cited lines yourself before acting on them. `confidence: low` or empty evidence = a lead, not a fact.
+- Default tier `scout` (cheapest). Raise it when the question needs reasoning across the material rather than finding and counting.
+
+## Mode: second opinion (Gemini reviews code Claude wrote)
+After Claude writes or changes code (before telling the user it's done, or when the user asks):
+```bash
+bash "SKILL_DIR/scripts/review.sh" --repo "<repo>" --focus bugs,security \
+  --task "<what the change should do, or a brief file>"
+```
+`--focus all` adds refactor suggestions, `--focus security` only security; `--base main` reviews the whole branch.
+- Reviews `git diff <base>` of the working tree as it is (uncommitted and new files included; default base HEAD). Read-only on a snapshot: the tree, index and HEAD are untouched.
+- Prints findings sorted by severity (`[severity/category] file:line — problem`, `fix: …`) and `verdict=PASS|FAIL critical=… high=…`; saved to `.agy/<name>.md`.
+- For each critical/high finding: confirm it in the code, then fix it yourself or explain why it is wrong. Refactor findings are suggestions; take the ones that are clearly better, mention the rest to the user.
+- Use `--tier complex` for security-sensitive code (auth, payments, parsing untrusted input).
+
+## Mode: background helpers (Claude does the core, Gemini the side work)
+While Claude works on the core logic in the main checkout, hand self-contained side work to Gemini in its own git worktree, so neither touches the other's files:
+1. Brief from `SKILL_DIR/references/briefs/`: `boilerplate` (generate from an existing pattern), `coverage` (tests for existing code), `tests` (tests first, for code Claude will write), `docs`. The brief names the globs Gemini may edit, and these must not overlap with what Claude is editing.
+2. Start it with `run_in_background: true` and keep working:
+   ```bash
+   bash "SKILL_DIR/scripts/delegate.sh" --repo "<repo>" --name <name> --worktree \
+     --brief "<repo>/.agy/brief-<name>.md" --tier <tier>
+   ```
+   It prints `worktree=<path>`. It branches from HEAD: Claude's uncommitted work is not in the worker's copy (commit what the helper needs to see first).
+3. When notified: review it like Delegate mode, in the worktree (`verify.sh "<worktree>"`, `git -C "<worktree>" diff <base>`, the checklist); fix rounds with `--resume` and the same `--worktree --name`.
+4. Land it once Claude's own work is committed: `bash "SKILL_DIR/scripts/worktree.sh" land "<repo>" <name> "<commit message>"` (commit + merge + remove; refuses a dirty main checkout). Then run `verify.sh "<repo>"`.
+Several helpers at once is fine (at most `AGY_MAX_WORKERS`, default 3). For many phases with dependencies, use parallel mode with `tier: "claude"` phases for Claude's own work.
 
 ## Step 1 — Scope
 - Read the relevant code. List files to touch and callers affected.
@@ -65,6 +112,7 @@ A fix round already records in `.agy/ledger.jsonl` that the previous round faile
 
 ## Step 6 — Report to the user
 - PASSED / NOT PASSED; tier → model; rounds; tokens from the `agy_status` lines (per phase in parallel mode).
+- Which modes were used: what Gemini read (ask), what it reviewed and which findings were acted on (review), what ran in the background (helpers).
 - Changes: file + one line each.
 - Evidence: `verify.sh` output.
 - What Claude fixed itself; remaining risks.

@@ -73,7 +73,7 @@ In the phase's worktree (`worktree` in `team.sh status`):
 1. `verify.sh "<worktree>" --phase <id> --baseline "<repo>/.agy/baseline.txt"`: reads `verify-<id>.cmd` from the main checkout; checks that already failed on the base are `KNOWN_FAIL` and don't count (they are per command, so make sure they did not get worse).
 2. `team.sh check "<repo>" <id>`: exit 9 lists files changed outside `owns`. Either send a fix round, or revert those files if the change belongs to integrate.
 3. The normal review checklist, with `git -C "<worktree>" diff <base>`.
-   Unsure, or a large diff → `team.sh second-opinion "<repo>" <id>`: a read-only Gemini on a different model reviews the diff (including uncommitted files) against the brief; findings land in `.agy/map-review-<id>.md` as `file:line — problem — severity` and a PASS/FAIL line. Treat them as leads to check, not a verdict; you decide.
+   Unsure, or a large diff → `team.sh second-opinion "<repo>" <id>`: a read-only Gemini on a different model reviews the diff (including uncommitted files) against the brief; it runs `review.sh` (add `--focus all` for refactor suggestions, `--focus security`), findings land in `.agy/review-<id>.md` sorted by severity with a PASS/FAIL verdict. Treat them as leads to check, not a verdict; you decide.
 4. Not passed → write `<repo>/.agy/fix-<id>-<round>.md` (from `fix-request.md`), then `team.sh fix "<repo>" <id>` in the background (`--tier <higher>` after 2 failed rounds). Max 3 rounds, as in the sequential flow.
 5. Passed → merge (step 5).
 

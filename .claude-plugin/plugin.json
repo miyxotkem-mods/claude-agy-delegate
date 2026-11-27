@@ -1,6 +1,6 @@
 {
   "name": "agy-delegate",
-  "version": "1.7.0",
-  "description": "Claude orchestrates: delegates to Gemini via agy, picks model and effort per task tier, reviews and requests fixes.",
+  "version": "1.8.0",
+  "description": "Claude is the brain, Gemini (agy) does the volume: delegated coding with review and fix rounds, large-context reading, second-opinion reviews, background helpers.",
   "author": { "name": "miyxotkem" }
 }

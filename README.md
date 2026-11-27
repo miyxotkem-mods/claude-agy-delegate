@@ -1,6 +1,11 @@
 # claude-agy-delegate
 
-A Claude Code skill where Claude is the brain: it writes the brief, delegates to Gemini via the `agy` CLI, picks the model and effort itself, reviews the result (diff, tests, design review) and sends fix rounds until it passes. Big tasks run as parallel phases, one Gemini worker per git worktree, each reviewed by Claude as it lands.
+A Claude Code skill where Claude is the brain and Gemini (via the `agy` CLI) does the volume:
+
+- **Delegate**: Claude writes the brief, picks model and effort, reviews the result (diff, tests, design review) and sends fix rounds until it passes. Big tasks run as parallel phases, one Gemini worker per git worktree.
+- **Read for Claude**: `ask.sh` lets Gemini's large context read a whole codebase, long logs or big docs and answer one question with evidence, so Claude reads the answer instead of the material.
+- **Second opinion**: `review.sh` has Gemini review any diff, Claude's own included, for bugs, security and refactors, read-only.
+- **Background helpers**: `delegate.sh --worktree` runs boilerplate, bulk tests or docs on Gemini in its own worktree while Claude writes the core logic; `worktree.sh land` merges it after review.
 
 Tasks can be given in any language (e.g. Vietnamese); Claude reports back in that language and writes briefs to agy in English.
 
@@ -67,18 +72,20 @@ Parallel mode (big tasks): plan phases with non-overlapping file ownership in `.
 ```
 skills/agy-delegate/
   SKILL.md                      the workflow Claude follows
-  scripts/delegate.sh           one agy round → model, conversation_id, structured report
+  scripts/delegate.sh           one agy round → model, conversation_id, structured report (--worktree for background runs)
+  scripts/ask.sh                read-only question over the repo + outside logs/docs → answer, evidence, gaps
+  scripts/review.sh             read-only review of any diff → findings by severity, PASS/FAIL
   scripts/pick-model.sh         task tier → most fitting (model, effort) from `agy models`
   scripts/team.sh, team.py      parallel mode over .agy/plan.json: validate | status | next | launch | fix | check | merge | set | report | second-opinion | race | pick
   scripts/ledger.sh, ledger.py  per-repo round + verdict history: verdict | stats | advise (tier advice used by delegate.sh)
-  scripts/worktree.sh           add | commit | merge | remove | list phase worktrees
+  scripts/worktree.sh           add | commit | merge | land | remove | list phase worktrees
   scripts/verify.sh             runs the project's checks (npm/pnpm/yarn/bun, pytest/ruff, cargo, go, make)
   scripts/selftest.sh           self-check with a stub agy: bash scripts/selftest.sh
   scripts/livetest.sh           check against the real, signed-in agy: bash scripts/livetest.sh --yes
   scripts/timeout.py            time limit for verify.sh where GNU timeout is missing (macOS)
-  schemas/report.schema.json    report Gemini must return
+  schemas/*.schema.json         what Gemini must return: report (work), answer (ask), review (review)
   config/models.json            (model, effort) fit order per tier
-  references/                   tier guide, parallel mode, brief templates (feature/bugfix/refactor/ui/scout/tests/reviewer), fix request, review checklist
+  references/                   tier guide, parallel mode, brief templates (feature/bugfix/refactor/ui/scout/tests/coverage/boilerplate/docs/digest/reviewer), review focus (bugs/security/refactor), fix request, review checklist
 ```
 Scripts need bash (Git Bash on Windows) and Python 3.
 

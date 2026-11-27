@@ -34,6 +34,14 @@ worker's write from Claude's own concurrent write, so they warn instead of rever
 
 Still open: advice only moves up, never down (a tier that always passes is not made cheaper); the map excerpt is a keyword match on owned paths, not semantic; a race costs one full round per variant.
 
+## v1.8 (done): the four ways to use Gemini
+- **Read for Claude** (`ask.sh`): one question over the repo plus outside logs/docs (copied first, so originals can't change); structured answer with evidence (`schemas/answer.schema.json`), confidence and gaps; `--role asker` in the ledger.
+- **Second opinion on any diff** (`review.sh`): reviews `git diff BASE` of the working tree, uncommitted and new files included, on a snapshot commit; focus files for bugs, security, refactor (`references/review-focus/`); findings with severity and category (`schemas/review.schema.json`). `team.sh second-opinion` now uses it.
+- **Background helpers** (`delegate.sh --worktree`, `worktree.sh land`): side work in its own worktree while Claude edits the main checkout; brief templates `boilerplate`, `coverage`, `docs`.
+- `SKILL.md` restructured around the four modes; triggers cover reading, reviewing and background work.
+
+Still open: `ask.sh` copies includes (fine for logs/docs, slow for huge trees: point `--repo` at those instead); `review.sh` sends at most `AGY_REVIEW_DIFF_CHARS` (20k) of diff in the brief and lets the reviewer read the rest from files.
+
 ## v2: safety and scale
 9. **Sandboxed workers.** Run agy inside a container or a separate OS user with only the worktree mounted, so a worker cannot touch the main checkout, `~/.ssh`, or `.agy/` at all (today only the hash guard catches it after the fact).
 10. **Secret scan on every diff** (gitleaks/trufflehog if installed) as part of `verify.sh`.

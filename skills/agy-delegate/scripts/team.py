@@ -9,8 +9,8 @@
   team.sh merge    REPO ID [--message MSG]  check, commit, merge into integration_branch, remove the worktree
   team.sh set      REPO ID key=value... edit a phase (e.g. status=done, tier=complex)
   team.sh report   REPO                 rounds, models, tokens and time per phase, from .agy/ledger.jsonl
-  team.sh second-opinion REPO ID [--tier T]   read-only Gemini review of the phase's diff, on a different
-                                        model than the worker; findings in .agy/map-review-ID.md. Claude decides.
+  team.sh second-opinion REPO ID [--tier T] [--focus F]   review.sh on the phase's worktree, on a different
+                                        model than the worker; findings in .agy/review-ID.md. Claude decides.
   team.sh race     REPO ID [--models M1,M2 | --tiers T1,T2]   run a pending phase on 2+ models in separate
                                         worktrees; keeps the variant that passes verify + owns with the smallest diff
   team.sh pick     REPO ID VARIANT      choose a race variant by hand (e.g. when none passed)
@@ -21,7 +21,7 @@ files, the checks it must pass, and the files other phases own (.agy/brief-ID.pa
 Exit: 0 ok · 1 usage/plan error · 5 merge conflict · 9 phase edited files outside `owns`
       launch/fix/race pass through delegate.sh's exit code (2, 3, 6, 7, 8).
 """
-import json, os, re, shutil, subprocess, sys, tempfile, threading, time
+import json, os, re, shutil, subprocess, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ledger
 
@@ -637,52 +637,28 @@ def cmd_report(plan, args):
 
 
 # ---------- second opinion ----------
-def snapshot_commit(wt):
-    """A commit of the worktree as it is now (tracked + untracked, not ignored), without touching its index."""
-    with tempfile.TemporaryDirectory() as tmp:
-        env = {"GIT_INDEX_FILE": os.path.join(tmp, "index")}
-        git(wt, "read-tree", "HEAD", env=env)
-        git(wt, "add", "-A", env=env)
-        tree = git(wt, "write-tree", env=env).strip()
-    return git(wt, "-c", "user.name=agy-delegate", "-c", "user.email=agy-delegate@localhost",
-               "commit-tree", tree, "-p", "HEAD", "-m", "agy-delegate review snapshot").strip()
-
-
 def cmd_second_opinion(plan, args):
     rest, extra = split_extra(args)
     tier = take_opt(rest, "--tier")
+    focus = take_opt(rest, "--focus") or "bugs,security"
     if len(rest) != 1:
-        die("usage: team.sh second-opinion REPO ID [--tier T] [-- delegate args]")
-    d = plan.load()
-    p = phase_of(d, rest[0])
+        die("usage: team.sh second-opinion REPO ID [--tier T] [--focus bugs,security,refactor|all] [-- delegate args]")
+    p = phase_of(plan.load(), rest[0])
     pid, wt = p["id"], p.get("worktree")
     if not wt or not os.path.isdir(wt):
         die(f"{pid} has no worktree to review")
-    base = phase_base(plan, p, wt)
-    snap = snapshot_commit(wt)
-    if not snap:
-        die("could not snapshot the worktree")
-    diff = git(wt, "diff", base, snap)
-    limit = int(os.environ.get("AGY_REVIEW_DIFF_CHARS", "20000"))  # the brief goes in argv
-    if len(diff) > limit:
-        diff = diff[:limit] + f"\n… diff truncated at {limit} chars; read the files for the rest\n"
     task = os.path.join(plan.dir, p.get("brief") or f"brief-{pid}.md")
-    task_text = open(task, encoding="utf-8", errors="replace").read() if os.path.isfile(task) else "(brief not found)"
-    tpl = open(os.path.join(HERE, "..", "references", "briefs", "reviewer.md"), encoding="utf-8").read()
-    brief_text = (tpl.replace("{{TASK}}", task_text.strip()).replace("{{OWNS}}", ", ".join(p.get("owns", [])) or "-")
-                  .replace("{{DIFF}}", diff.strip() or "(empty diff)"))
-    n = int(p.get("round", 1))
-    brief = os.path.join(plan.dir, f"review-{pid}-{n}.md")
-    with open(brief, "w", encoding="utf-8") as f:
-        f.write(brief_text)
-    env = {"AGY_PICK_EXCLUDE": p["model"]} if p.get("model") else {}
-    args = ["--repo", wt, "--log-dir", plan.dir, "--name", f"review-{pid}", "--round", "1", "--brief", brief,
-            "--tier", tier or (p["tier"] if p["tier"] in TIERS - {"claude", "scout"} else "moderate"),
-            "--read-only", "--at", snap, "--no-advice", "--role", "reviewer"]
-    proc, lines, th = start_delegate(args + extra, env=env)
-    rc = proc.wait(); th.join()
-    print(f"TEAM {pid}: second opinion exit {rc}; findings in .agy/map-review-{pid}.md (Claude decides)")
-    sys.exit(rc)
+    tier = tier or (p["tier"] if p["tier"] in TIERS - {"claude", "scout"} else "moderate")
+    a = ["--repo", wt, "--base", phase_base(plan, p, wt), "--focus", focus, "--owns", " ".join(p.get("owns", [])),
+         "--name", f"review-{pid}", "--log-dir", plan.dir, "--tier", tier]
+    if os.path.isfile(task):
+        a += ["--task", task]
+    if extra:
+        a += ["--"] + extra
+    proc = subprocess.run([BASH, os.path.join(HERE, "review.sh"), *a],
+                          env=dict(os.environ, **({"AGY_PICK_EXCLUDE": p["model"]} if p.get("model") else {})))
+    print(f"TEAM {pid}: second opinion exit {proc.returncode}; findings in .agy/review-{pid}.md (Claude decides)")
+    sys.exit(proc.returncode)
 
 
 # ---------- race (best of N) ----------

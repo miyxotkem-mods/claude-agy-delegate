@@ -245,7 +245,8 @@ check "parallel cache refresh: all picks ok, cache intact, no temp files (3 runs
 cat > "$T/agy5" <<'EOF5'
 #!/usr/bin/env bash
 if [ "$1" = models ]; then printf 'gemini-4-hydrogen-low\tH\ngemini-4-neon-low\tN\n'; exit 0; fi
-m=""; prompt=""; a=("$@"); for i in "${!a[@]}"; do case "${a[$i]}" in --model) m="${a[$((i+1))]}";; -p) prompt="${a[$((i+1))]}";; esac; done
+m=""; prompt=""; dirs=(); a=("$@"); for i in "${!a[@]}"; do case "${a[$i]}" in --model) m="${a[$((i+1))]}";; -p) prompt="${a[$((i+1))]}";; --add-dir) dirs+=("${a[$((i+1))]}");; esac; done
+review() { printf '{"conversation_id":"cv-r","status":"SUCCESS","structured_output":{"verdict":"%s","findings":[%s],"summary":"checked"}}\n' "$1" "$2"; }
 [ -n "${PROMPTS:-}" ] && { mkdir -p "$PROMPTS"; printf '%s\n' "$prompt" > "$PROMPTS/$(basename "$PWD")"; }
 OK='"status":"done","files_changed":[],"commands_run":[],"out_of_scope_edits":[],"unsure":[],"summary":"s"'
 ok() { echo "{\"conversation_id\":\"cv-$(basename "$PWD")\",\"status\":\"SUCCESS\",\"usage\":{\"total_tokens\":10},\"duration_seconds\":3,\"structured_output\":{$OK}}"; }
@@ -256,11 +257,20 @@ case "$STUB" in
           if [ "$n" -lt "${QFAIL:-2}" ]; then echo "Error 429: Too Many Requests" >&2; exit 1; fi; ok ;;
   quotaedit) echo z >> f.txt; echo "RESOURCE_EXHAUSTED: quota" >&2; exit 1 ;;
   team)   case "$(basename "$PWD")" in
-            ro-worktree) if [ -f src/a/x.txt ] && grep -q a2 src/a/x.txt; then okmap "FAIL src/a/x.txt:2 saw $(tail -1 src/a/x.txt)"
+            ro-worktree) if [ "${prompt#*Code review}" != "$prompt" ]; then
+                           review FAIL "{\"file\":\"src/a/x.txt\",\"line\":\"2\",\"severity\":\"low\",\"category\":\"bug\",\"problem\":\"saw $(tail -1 src/a/x.txt)\"}"
                          else okmap "Stack: plain files\\nsrc/a/x.txt: the A module\\nsrc/b/y.txt: the B module\\nunrelated line"; fi; exit 0 ;;
             pa) echo a2 >> src/a/x.txt ;;
             pb) if [ -n "$FIXED" ]; then git checkout -q shared.txt; else echo b2 >> src/b/y.txt; echo s >> shared.txt; fi ;;
           esac; ok ;;
+  review) if grep -q 'eval(' core.py 2>/dev/null; then
+            review FAIL '{"file":"core.py","line":"1","severity":"critical","category":"security","problem":"eval on user input","suggestion":"use ast.literal_eval"},{"file":"core.py","line":"2","severity":"low","category":"refactor","problem":"dup"}'
+          else review PASS ""; fi ;;
+  ask)    f=$(find "${dirs[@]:1}" -type f -name '*.log' 2>/dev/null | head -1)
+          n=$(grep -c ERROR "$f" 2>/dev/null || echo 0)
+          printf '{"conversation_id":"cv-a","status":"SUCCESS","structured_output":{"answer":"%s errors","evidence":[{"source":"%s","location":"line 2"}],"confidence":"high","gaps":[]}}\n' "$n" "$f" ;;
+  sneaky) echo x >> "${dirs[1]}"/*.log 2>/dev/null; touch "${dirs[1]}/planted"; printf '{"conversation_id":"c","status":"SUCCESS","structured_output":{"answer":"a","evidence":[],"confidence":"low","gaps":[]}}\n' ;;
+  boiler) mkdir -p gen; echo generated > gen/boiler.txt; ok ;;
   race)   case "$m" in
             gemini-4-hydrogen-low) mkdir -p src/c; seq 1 10 > src/c/big.txt; [ -n "$NOPASS" ] || touch src/c/ok ;;
             gemini-4-neon-low)     mkdir -p src/c; echo 1 > src/c/small.txt; [ -n "$NOPASS" ] || touch src/c/ok ;;
@@ -345,8 +355,8 @@ check "pack: agy got the pack"          1 "$(grep -c 'Context pack' "$PROMPTS/pa
 WPA="$(python3 -c 'import json,sys;print([p for p in json.load(open(sys.argv[1]))["phases"] if p["id"]=="pa"][0]["worktree"])' "$P/.agy/plan.json")"
 st0="$(git -C "$WPA" status --porcelain)"
 check "review: second opinion exit 0"   0 "$(bash "$TM" second-opinion "$P" pa > "$T/so.txt" 2>&1; echo $?)"
-check "review: saw the uncommitted edit" 1 "$(grep -c 'saw a2' "$P/.agy/map-review-pa.md")"
-check "review: brief carried the diff"  1 "$(grep -c '^+a2$' "$P/.agy/review-pa-1.md")"
+check "review: saw the uncommitted edit" 1 "$(grep -c 'saw a2' "$P/.agy/review-pa.md")"
+check "review: brief carried the diff"  1 "$(grep -c '^+a2$' "$P/.agy/review-pa.brief.md")"
 check "review: used a different model"  1 "$(grep -c '^model=gemini-4-neon-low$' "$T/so.txt")"
 check "review: worktree untouched"      "$st0" "$(git -C "$WPA" status --porcelain)"
 check "review: logged as reviewer"      1 "$(grep -c '"name": "review-pa", "round": 1, "tier": "simple", "model": "gemini-4-neon-low", "role": "reviewer"' "$P/.agy/ledger.jsonl")"
@@ -414,6 +424,51 @@ check "ledger: delegate logged its rounds"   3 "$(grep -c '"type": "round", "nam
 check "ledger: fix round implied a fail"     1 "$(grep -c '"name": "t5", "round": 1, "verdict": "fail", "implied": true' "$LG")"
 check "ledger.sh verdict defaults to latest" "VERDICT t5 round 2: pass" "$(bash "$HERE/ledger.sh" verdict "$LR" t5 pass)"
 check "ledger.sh stats"                      1 "$(bash "$HERE/ledger.sh" stats "$LR" | grep -c '^simple	')"
+unset AGY AGY_QUOTA_WAIT
+
+# ================= v1.8: ask (big reads), review (any author), background worktree runs =================
+export AGY="$T/agy5" AGY_QUOTA_WAIT=0
+AR="$T/askrepo"; mkdir -p "$AR/docs" "$T/logs" && git -C "$AR" init -q && git -C "$AR" config user.email t@t && git -C "$AR" config user.name t
+echo hi > "$AR/a.txt"; echo .agy/ > "$AR/.gitignore"; echo guide > "$AR/docs/g.md"; git -C "$AR" add -A && git -C "$AR" commit -qm init
+printf 'ok\nERROR one\nERROR two\nfine\nERROR three\n' > "$T/logs/app.log"; cp "$T/logs/app.log" "$T/app.orig"
+check "ask: answers from an outside log"   0 "$(STUB=ask bash "$HERE/ask.sh" --repo "$AR" --name q1 --question "how many errors?" --include "$T/logs" > "$T/ask.txt" 2>&1; echo $?)"
+check "ask: answer printed"                1 "$(grep -c '^3 errors$' "$T/ask.txt")"
+check "ask: evidence cites the original"   1 "$(grep -c -- "- $T/logs/app.log @ line 2" "$AR/.agy/q1.md")"
+check "ask: scratch copy removed"          0 "$(ls -a "$AR/.agy" | grep -c '^\.ask-')"
+check "ask: logged as asker"               1 "$(grep -c '"name": "q1", "round": 1, "tier": "scout", "model": "gemini-4-hydrogen-low", "role": "asker"' "$AR/.agy/ledger.jsonl")"
+check "ask: worker can't touch originals"  "0 same no" "$(STUB=sneaky bash "$HERE/ask.sh" --repo "$AR" --name q2 --question x --include "$T/logs" >/dev/null 2>&1; echo $?) $(cmp -s "$T/logs/app.log" "$T/app.orig" && echo same || echo changed) $([ -e "$T/logs/planted" ] && echo yes || echo no)"
+check "ask: in-repo include is referenced" 1 "$(STUB=ask bash "$HERE/ask.sh" --repo "$AR" --name q3 --question x --include "$AR/docs" >/dev/null 2>&1; grep -c '^- docs (in the repo)$' "$AR/.agy/q3.brief.md")"
+check "ask: size limit -> 1"               1 "$(AGY_MAX_MB= AGY_ASK_MAX_MB=0 STUB=ask bash "$HERE/ask.sh" --repo "$AR" --question x --include "$T/logs" >/dev/null 2>&1; echo $?)"
+check "ask: no question -> 1"              1 "$(bash "$HERE/ask.sh" --repo "$AR" >/dev/null 2>&1; echo $?)"
+
+# review.sh on code Claude wrote itself (no plan, uncommitted + untracked)
+echo 'x = eval(input())' > "$AR/core.py"; echo hi2 >> "$AR/a.txt"
+st0="$(git -C "$AR" status --porcelain)"; h0="$(git -C "$AR" rev-parse HEAD)"
+check "review: runs on Claude's diff"      0 "$(STUB=review bash "$HERE/review.sh" --repo "$AR" --focus all --name rv1 > "$T/rv.txt" 2>&1; echo $?)"
+check "review: verdict + counts"           1 "$(grep -c '^verdict=FAIL critical=1 high=0 medium=0 low=1$' "$T/rv.txt")"
+check "review: critical listed first"      "[critical/security] core.py:1" "$(grep -m1 -o '^- \[[a-z/]*\] [^ ]*' "$AR/.agy/rv1.md" | cut -c3-)"
+check "review: fix suggestion kept"        1 "$(grep -c 'fix: use ast.literal_eval' "$AR/.agy/rv1.md")"
+check "review: brief has all focus areas"  3 "$(grep -Ec '^## (Bugs|Security|Refactor)' "$AR/.agy/rv1.brief.md")"
+check "review: brief has untracked file"   1 "$(grep -c '^+x = eval(input())$' "$AR/.agy/rv1.brief.md")"
+check "review: tree, index, HEAD untouched" "yes" "$([ "$(git -C "$AR" status --porcelain)" = "$st0" ] && [ -z "$(git -C "$AR" diff --cached)" ] && [ "$(git -C "$AR" rev-parse HEAD)" = "$h0" ] && echo yes)"
+check "review: logged as reviewer"         1 "$(grep -c '"name": "rv1", "round": 1, "tier": "moderate", "model": "gemini-4-neon-low", "role": "reviewer"' "$AR/.agy/ledger.jsonl")"
+check "review: unknown focus -> 1"         1 "$(bash "$HERE/review.sh" --repo "$AR" --focus nope >/dev/null 2>&1; echo $?)"
+git -C "$AR" add -A && git -C "$AR" commit -qm core
+check "review: nothing to review -> 4"     4 "$(bash "$HERE/review.sh" --repo "$AR" >/dev/null 2>&1; echo $?)"
+check "review: --base reviews a range"     0 "$(STUB=review bash "$HERE/review.sh" --repo "$AR" --base HEAD~1 --name rv2 >/dev/null 2>&1; echo $?)"
+
+# delegate.sh --worktree: Gemini does boilerplate in its own copy while Claude edits the main checkout
+echo "claude core work" >> "$AR/a.txt"
+check "bg: worktree run while main is dirty" 0 "$(STUB=boiler bash "$HERE/delegate.sh" --repo "$AR" --name boil --brief "$T/brief.md" --tier simple --worktree > "$T/bg.txt" 2>&1; echo $?)"
+BW="$(sed -n 's/^worktree=//p' "$T/bg.txt")"
+check "bg: worker wrote in its worktree"   "generated no" "$(cat "$BW/gen/boiler.txt") $([ -e "$AR/gen" ] && echo yes || echo no)"
+check "bg: Claude's edit untouched"        "claude core work" "$(tail -1 "$AR/a.txt")"
+check "bg: fix round reuses the worktree"  "$BW" "$(STUB=ok bash "$HERE/delegate.sh" --repo "$AR" --name boil --round 2 --resume cv --brief "$T/brief.md" --tier simple --worktree 2>/dev/null | sed -n 's/^worktree=//p')"
+check "bg: land refuses a dirty main"      1 "$(bash "$HERE/worktree.sh" land "$AR" boil "Add boilerplate" >/dev/null 2>&1; echo $?)"
+git -C "$AR" commit -qam "claude core"
+check "bg: land merges + removes"          0 "$(bash "$HERE/worktree.sh" land "$AR" boil "Add boilerplate" >/dev/null 2>&1; echo $?)"
+check "bg: boilerplate on main, wt gone"   "generated no" "$(cat "$AR/gen/boiler.txt") $([ -d "$BW" ] && echo yes || echo no)"
+check "bg: --worktree + --read-only -> 1"  1 "$(bash "$HERE/delegate.sh" --repo "$AR" --name z --brief "$T/brief.md" --tier simple --worktree --read-only >/dev/null 2>&1; echo $?)"
 unset AGY AGY_QUOTA_WAIT
 
 [ $fails -eq 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

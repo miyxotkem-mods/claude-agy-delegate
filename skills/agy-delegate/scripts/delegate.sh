@@ -3,7 +3,13 @@
 # Usage: delegate.sh --repo DIR --name NAME --brief FILE --tier scout|trivial|simple|moderate|complex|hard
 #                    [--model ID] [--resume CONVERSATION_ID] [--round N]
 #                    [--timeout 30m] [--edits-only] [--read-only [--at REV]] [--log-dir DIR] [--no-advice]
-#                    [--role worker|reviewer]   (ledger only: reviewer rounds don't count in tier stats)
+#                    [--role worker|reviewer|asker]   (ledger: only worker rounds count in tier stats)
+#                    [--worktree] [--include DIR]... [--schema FILE]
+# --worktree: run in a separate git worktree REPO.agy-wt/NAME (branch agy/NAME) branched from HEAD, so the
+#   worker never touches the files Claude is editing; prints worktree=<path>. Uncommitted changes in REPO are
+#   not in that copy. Land it after review: worktree.sh land REPO NAME "message". Fix rounds reuse it.
+# --include DIR: extra directory the worker may read (repeatable), e.g. a copy of logs or docs.
+# --schema FILE: JSON schema for the structured report instead of schemas/report.schema.json.
 # Model: --model wins; else pick-model.sh picks the most fitting (model, effort) for --tier on this plan.
 # --read-only: scout/reviewer runs. The worker gets a throwaway worktree of HEAD (or --at REV), so the real
 #   checkout cannot change; any change it makes, there or in the real repo, is reported (exit 7).
@@ -29,9 +35,10 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 SCHEMA="$HERE/../schemas/report.schema.json"
 
 repo="" name="" brief="" tier="" resume="" round=1 tmo="30m" mode=() model="" logdir="" ro="" at="" advice=1 role=worker
+use_wt="" incl=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --repo|--name|--brief|--tier|--resume|--round|--timeout|--model|--log-dir|--at|--role)
+    --repo|--name|--brief|--tier|--resume|--round|--timeout|--model|--log-dir|--at|--role|--include|--schema)
       [ $# -ge 2 ] || { echo "missing value for $1" >&2; exit 1; } ;;
   esac
   case "$1" in
@@ -48,6 +55,9 @@ while [ $# -gt 0 ]; do
     --log-dir) logdir="$2"; shift 2 ;;
     --at) at="$2"; shift 2 ;;
     --role) role="$2"; shift 2 ;;
+    --worktree) use_wt=1; shift ;;
+    --include) [ -d "$2" ] || { echo "include dir not found: $2" >&2; exit 1; }; incl+=(--add-dir "$(cd "$2" && pwd)"); shift 2 ;;
+    --schema) [ -f "$2" ] || { echo "schema not found: $2" >&2; exit 1; }; SCHEMA="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; shift 2 ;;
     --no-advice) advice=""; shift ;;
     *) echo "unknown arg: $1" >&2; exit 1 ;;
   esac
@@ -65,6 +75,17 @@ repo="$(cd "$repo" && pwd)"
 brief="$(cd "$(dirname "$brief")" && pwd)/$(basename "$brief")"
 
 [ -n "$at" ] && [ -z "$ro" ] && { echo "--at needs --read-only" >&2; exit 1; }
+[ -n "$use_wt" ] && [ -n "$ro" ] && { echo "--worktree is for edits; --read-only already uses a throwaway copy" >&2; exit 1; }
+case "$role" in worker|reviewer|asker) ;; *) echo "role must be worker, reviewer or asker" >&2; exit 1 ;; esac
+if [ -n "$use_wt" ]; then
+  main_repo="$repo"
+  wt_out="$(AGY_WT_ALLOW_DIRTY=1 bash "$HERE/worktree.sh" add "$repo" "$name" 2>&1)" || { echo "worktree add failed: $wt_out" >&2; exit 1; }
+  repo="$(printf '%s\n' "$wt_out" | tail -1)"
+  logdir="${logdir:-$main_repo/.agy}"
+  echo "worktree=$repo"
+  [ -n "$(git -C "$main_repo" status --porcelain --untracked-files=no 2>/dev/null)" ] &&
+    echo "note: uncommitted changes in $main_repo are not in the worker's copy" >&2
+fi
 
 PY=""
 for p in python3 python; do "$p" -c "" 2>/dev/null && { PY="$p"; break; }; done
@@ -167,7 +188,7 @@ tree0w="$(tree_state "$workdir")"; head0w="$(git -C "$workdir" rev-parse -q --ve
 run_agy() {
   # shortcut: brief goes in argv, Windows caps a command line at ~32k chars; switch to --input-format stream-json if briefs grow that big
   args=(-p "$(cat "$brief")" --model "$model" --output-format json
-        --json-schema "$SCHEMA" --print-timeout "$tmo" --add-dir "$workdir" ${mode[@]+"${mode[@]}"})
+        --json-schema "$SCHEMA" --print-timeout "$tmo" --add-dir "$workdir" ${incl[@]+"${incl[@]}"} ${mode[@]+"${mode[@]}"})
   [ -n "$resume" ] && args=(-r "$resume" "${args[@]}")
   (cd "$workdir" && "$AGY" "${args[@]}") > "$out" 2> "$err"
   rc=$?
@@ -314,8 +335,8 @@ if bad:
 rep = json.dumps(s, ensure_ascii=False)
 if rwt: rep = rep.replace(json.dumps(rwt)[1:-1], json.dumps(repo)[1:-1])  # paths in the throwaway copy -> real repo
 print("report=" + rep)
-row["report_status"] = s.get("status")
-if ro and s.get("summary"):  # scout map / reviewer findings, for team.sh context packs
+row["report_status"] = s.get("status") or s.get("verdict") or s.get("confidence")
+if ro and role == "worker" and s.get("summary"):  # scout map, for team.sh context packs
     with open(os.path.join(logdir, f"map-{name}.md"), "w", encoding="utf-8") as f:
         f.write(json.loads(rep)["summary"].rstrip() + "\n")
 done(guard)
