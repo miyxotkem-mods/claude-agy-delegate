@@ -40,16 +40,16 @@ Claude rates each brief by difficulty (`scout`, `trivial`, `simple`, `moderate`,
 
 | Tier | Fit order (first available wins) |
 |---|---|
-| scout | flash-low → neon-low → carbon-low → hydrogen-low |
-| trivial | flash-medium → neon-low → carbon-low → hydrogen-low |
-| simple | neon-medium → flash-high → carbon-low → hydrogen-low |
-| moderate | carbon-medium → hydrogen-medium → neon-high → flash-high |
-| complex | hydrogen-high → carbon-high → neon-xhigh |
-| hard | hydrogen-xhigh → carbon-xhigh → hydrogen-high |
+| scout | flash-low → hydrogen-low → neon-low → carbon-low |
+| trivial | flash-medium → hydrogen-low → neon-low → carbon-low |
+| simple | hydrogen-low → flash-high → neon-low → carbon-low |
+| moderate | neon-medium → carbon-low → hydrogen-high → flash-high |
+| complex | neon-high → carbon-medium → hydrogen-xhigh |
+| hard | carbon-xhigh → carbon-high → neon-xhigh → hydrogen-xhigh |
 
 If a family exists on the plan but lacks that effort, the nearest effort is used. When a model is retired (e.g. 3.8 Flash), its pairs are skipped and the next pair in each tier takes over; if agy rejects a model that was still in the cached list, `delegate.sh` refreshes the list and retries once. Failing 2 rounds moves the brief one tier up. You can retune any tier in `~/.agy-delegate.json` (`{"tiers": {"simple": [["gemini-4-neon", "medium"]]}}`). To see what each tier resolves to on your plan, run `bash skills/agy-delegate/scripts/pick-model.sh --list`.
 
-The default order assumes hydrogen > carbon > neon > 3.8-flash.
+Lists follow the published ranking carbon > neon > hydrogen > 3.8-flash: weaker models at higher effort are tried before stronger ones at low effort only where that is enough.
 
 ## Workflow
 1. Scope + acceptance criteria (optional read-only scout run on unfamiliar code)

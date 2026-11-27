@@ -49,9 +49,10 @@ pick() { rm -rf "$T/cache"; MODELS="$1" AGY="$T/agy" bash "$HERE/pick-model.sh" 
 L_CN='gemini-4-neon-low\tN\ngemini-4-neon-high\tN\ngemini-4-carbon-low\tC\ngemini-4-carbon-medium\tC\ngemini-4-carbon-high\tC\ngemini-3.8-flash-low\tF\nclaude-opus-4-6-thinking\tX\n'
 L_HF='gemini-4-hydrogen-low\tH\ngemini-4-hydrogen-medium\tH\ngemini-4-hydrogen-high\tH\ngemini-4-hydrogen-xhigh\tH\ngemini-3.8-flash-low\tF\ngemini-3.8-flash-medium\tF\ngemini-3.8-flash-high\tF\n'
 check "pick: trivial uses cheap flash"     gemini-3.8-flash-medium "$(pick "$L_HF" --tier trivial)"
-check "pick: complex uses hydrogen-high"   gemini-4-hydrogen-high  "$(pick "$L_HF" --tier complex)"
-check "pick: moderate on carbon plan"      gemini-4-carbon-medium  "$(pick "$L_CN" --tier moderate)"
-check "pick: simple skips missing pairs"   gemini-4-carbon-low     "$(pick "$L_CN" --tier simple)"
+check "pick: complex on hydrogen plan"    gemini-4-hydrogen-xhigh "$(pick "$L_HF" --tier complex)"
+check "pick: simple on hydrogen plan"     gemini-4-hydrogen-low   "$(pick "$L_HF" --tier simple)"
+check "pick: moderate skips neon-medium"  gemini-4-carbon-low     "$(pick "$L_CN" --tier moderate)"
+check "pick: simple on carbon/neon plan"  gemini-4-neon-low       "$(pick "$L_CN" --tier simple)"
 check "pick: scout on carbon plan"         gemini-3.8-flash-low    "$(pick "$L_CN" --tier scout)"
 check "pick: hard -> nearest effort"       gemini-4-carbon-high    "$(pick "$L_CN" --tier hard)"
 echo '{"tiers":{"simple":[["gemini-4-neon","high"]]}}' > "$T/user.json"
