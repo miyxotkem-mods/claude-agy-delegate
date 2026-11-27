@@ -10,14 +10,14 @@ Write `<repo>/.agy/plan.json` and keep it current; it is how you resume after an
   "goal": "Add motion to the marketing site",
   "integration_branch": "main",
   "phases": [
-    { "id": "scout",   "role": "scout", "effort": "low",    "depends_on": [],          "owns": [],                 "status": "pending" },
-    { "id": "hero",    "role": "build", "effort": "medium", "depends_on": ["scout"],   "owns": ["src/hero/**"],    "status": "pending" },
-    { "id": "reveal",  "role": "build", "effort": "medium", "depends_on": ["scout"],   "owns": ["src/sections/**"],"status": "pending" },
-    { "id": "integrate", "role": "claude", "depends_on": ["hero", "reveal"], "owns": ["src/styles/global.css", "package.json"], "status": "pending" }
+    { "id": "scout",   "tier": "scout",    "depends_on": [],          "owns": [],                 "status": "pending" },
+    { "id": "hero",    "tier": "moderate", "depends_on": ["scout"],   "owns": ["src/hero/**"],    "status": "pending" },
+    { "id": "reveal",  "tier": "moderate", "depends_on": ["scout"],   "owns": ["src/sections/**"],"status": "pending" },
+    { "id": "integrate", "tier": "claude", "depends_on": ["hero", "reveal"], "owns": ["src/styles/global.css", "package.json"], "status": "pending" }
   ]
 }
 ```
-Per phase also record `conversation_id`, `model`, `round`, and the result line once known.
+Rate each phase on its own with `tier-guide.md`. Per phase also record `conversation_id`, `model`, `round`, and the result line once known.
 `status`: pending → running → review → fixing → merged | failed.
 
 Rules for splitting:
@@ -28,7 +28,7 @@ Rules for splitting:
 
 ## 2. Scout first (cheap, read-only)
 ```bash
-bash "SKILL_DIR/scripts/delegate.sh" --repo "<repo>" --name scout --role scout --effort low \
+bash "SKILL_DIR/scripts/delegate.sh" --repo "<repo>" --name scout --tier scout \
   --edits-only --brief "<repo>/.agy/brief-scout.md"
 ```
 The scout brief asks for a map: pages/components, styling approach, existing animation libraries, file paths, risks. It must not edit files (say so in the brief; check `git status` after). Claude uses the map to write the build briefs.
@@ -38,7 +38,7 @@ Commit or stash first: workers branch from HEAD.
 ```bash
 WT=$(bash "SKILL_DIR/scripts/worktree.sh" add "<repo>" hero)   # prints the worktree path
 bash "SKILL_DIR/scripts/delegate.sh" --repo "$WT" --log-dir "<repo>/.agy" --name hero \
-  --effort medium --brief "<repo>/.agy/brief-hero.md"
+  --tier moderate --brief "<repo>/.agy/brief-hero.md"
 ```
 Run each `delegate.sh` with `run_in_background: true`, all ready phases in the same message. You are notified as each finishes — review that one right away; don't wait for the others.
 Projects that need dependencies in a fresh checkout: put the install command in `<repo>/.agy/setup.cmd` (e.g. `pnpm install --frozen-lockfile`); `worktree.sh add` runs it.
@@ -62,4 +62,4 @@ bash "SKILL_DIR/scripts/verify.sh" "<repo>"                 # after every merge
 Then `worktree.sh remove "<repo>" hero` (refuses unmerged work unless `--force`).
 
 ## 6. Integrate and final review
-Claude does the `integrate` phase itself (shared files), runs `verify.sh`, and for UI work the full design + accessibility review on the real pages. Report per phase: model, effort, rounds, tokens, result.
+Claude does the `integrate` phase itself (shared files), runs `verify.sh`, and for UI work the full design + accessibility review on the real pages. Report per phase: tier → model, rounds, tokens, result.

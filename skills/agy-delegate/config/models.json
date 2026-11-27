@@ -1,5 +1,11 @@
 {
-  "_comment": "Model families in preference order per role. First family the account has wins. Override in ~/.agy-delegate.json (same shape) or AGY_DELEGATE_BUILD / AGY_DELEGATE_SCOUT (comma lists).",
-  "build": ["gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-neon", "gemini-3.8-pro", "gemini-3.8-flash"],
-  "scout": ["gemini-3.8-flash", "gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"]
+  "_comment": "Per task tier: (model family, effort) pairs, most fitting first. The first pair the account has wins; cheap-and-enough beats strongest. Override any tier in ~/.agy-delegate.json (same shape) or the file named by AGY_DELEGATE_CONFIG. Assumed strength: hydrogen > carbon > neon > 3.8-flash.",
+  "tiers": {
+    "scout":    [["gemini-3.8-flash", "low"], ["gemini-4-neon", "low"], ["gemini-4-carbon", "low"], ["gemini-4-hydrogen", "low"]],
+    "trivial":  [["gemini-3.8-flash", "medium"], ["gemini-4-neon", "low"], ["gemini-4-carbon", "low"], ["gemini-4-hydrogen", "low"]],
+    "simple":   [["gemini-4-neon", "medium"], ["gemini-3.8-flash", "high"], ["gemini-4-carbon", "low"], ["gemini-4-hydrogen", "low"]],
+    "moderate": [["gemini-4-carbon", "medium"], ["gemini-4-hydrogen", "medium"], ["gemini-4-neon", "high"], ["gemini-3.8-flash", "high"]],
+    "complex":  [["gemini-4-hydrogen", "high"], ["gemini-4-carbon", "high"], ["gemini-4-neon", "xhigh"]],
+    "hard":     [["gemini-4-hydrogen", "xhigh"], ["gemini-4-carbon", "xhigh"], ["gemini-4-hydrogen", "high"]]
+  }
 }

@@ -36,22 +36,28 @@ Done when: <optional>
 Shortest: `/agy-delegate add pagination to /api/movies`
 
 ## Model selection
-`scripts/pick-model.sh` reads `agy models` (cached 1h) and takes the first family in `config/models.json` the account has, at the nearest available effort:
+Claude rates each brief by difficulty (`scout`, `trivial`, `simple`, `moderate`, `complex`, `hard`). `scripts/pick-model.sh` turns that tier into the most fitting **(model, effort)** pair the user's plan offers. That is the cheapest pair that is good enough, not the strongest one. It reads `agy models` (cached 1h) and takes the first pair from the tier's list in `config/models.json` that the account has:
 
-| Role | Default order |
+| Tier | Fit order (first available wins) |
 |---|---|
-| `build` (writes code) | gemini-4-hydrogen → gemini-4-carbon → gemini-4-neon → gemini-3.8-pro → gemini-3.8-flash |
-| `scout` (read-only mapping) | gemini-3.8-flash → gemini-4-neon → gemini-4-carbon → gemini-4-hydrogen |
+| scout | flash-low → neon-low → carbon-low → hydrogen-low |
+| trivial | flash-medium → neon-low → carbon-low → hydrogen-low |
+| simple | neon-medium → flash-high → carbon-low → hydrogen-low |
+| moderate | carbon-medium → hydrogen-medium → neon-high → flash-high |
+| complex | hydrogen-high → carbon-high → neon-xhigh |
+| hard | hydrogen-xhigh → carbon-xhigh → hydrogen-high |
 
-Override with `~/.agy-delegate.json` (`{"build": [...], "scout": [...]}`) or `AGY_DELEGATE_BUILD` / `AGY_DELEGATE_SCOUT` (comma lists). See what your account has: `bash skills/agy-delegate/scripts/pick-model.sh --list`.
+If a family exists on the plan but lacks that effort, the nearest effort is used. Failing 2 rounds moves the brief one tier up. You can retune any tier in `~/.agy-delegate.json` (`{"tiers": {"simple": [["gemini-4-neon", "medium"]]}}`). To see what each tier resolves to on your plan, run `bash skills/agy-delegate/scripts/pick-model.sh --list`.
+
+The default order assumes hydrogen > carbon > neon > 3.8-flash.
 
 ## Workflow
 1. Scope + acceptance criteria (optional read-only scout run on unfamiliar code)
-2. Pick effort (low → xhigh); the model follows from the account's plan; escalate after 2 failed rounds
+2. Rate the tier; the model + effort follow from the account's plan; one tier up after 2 failed rounds
 3. Git checkpoint → fill a brief template → `scripts/delegate.sh` (agy with a JSON-schema report)
 4. Review: `scripts/verify.sh` (auto-detected or `.agy/verify.cmd` checks) + diff checklist; UI tasks add design critique + accessibility review
 5. Up to 3 fix rounds (`delegate.sh --resume <conversation_id>`), then stop and report
-6. Report: passed/not, model, effort, rounds, tokens, evidence
+6. Report: passed/not, tier → model, rounds, tokens, evidence
 
 Parallel mode (big tasks): plan phases with non-overlapping file ownership in `.agy/plan.json` → `worktree.sh add` per phase → run workers in the background → review each with `verify.sh --phase` as it finishes → `worktree.sh commit` + `merge` one at a time (conflicts abort cleanly, exit 5) → full verify → Claude integrates shared files. Details: [references/parallel.md](skills/agy-delegate/references/parallel.md)
 
@@ -60,13 +66,13 @@ Parallel mode (big tasks): plan phases with non-overlapping file ownership in `.
 skills/agy-delegate/
   SKILL.md                      the workflow Claude follows
   scripts/delegate.sh           one agy round → model, conversation_id, structured report
-  scripts/pick-model.sh         best model for role + effort from `agy models`
+  scripts/pick-model.sh         task tier → most fitting (model, effort) from `agy models`
   scripts/worktree.sh           add | commit | merge | remove | list phase worktrees
   scripts/verify.sh             runs the project's checks (npm/pnpm/yarn/bun, pytest/ruff, cargo, go, make)
   scripts/selftest.sh           self-check with a stub agy: bash scripts/selftest.sh
   schemas/report.schema.json    report Gemini must return
-  config/models.json            default model family order per role
-  references/                   effort guide, parallel mode, brief templates (feature/bugfix/refactor/ui/scout), fix request, review checklist
+  config/models.json            (model, effort) fit order per tier
+  references/                   tier guide, parallel mode, brief templates (feature/bugfix/refactor/ui/scout), fix request, review checklist
 ```
 Scripts need bash (Git Bash on Windows) and Python 3.
 

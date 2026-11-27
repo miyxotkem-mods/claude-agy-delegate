@@ -20,15 +20,15 @@ EOF
 chmod +x "$T/agy"
 mkdir -p "$T/repo"; echo "do it" > "$T/brief.md"
 export AGY_DELEGATE_CACHE="$T/cache"
-run() { STUB="$1" AGY="$T/agy" bash "$HERE/delegate.sh" --repo "$T/repo" --name t --brief "$T/brief.md" --effort low > "$T/out.txt" 2>&1; echo $?; }
+run() { STUB="$1" AGY="$T/agy" bash "$HERE/delegate.sh" --repo "$T/repo" --name t --brief "$T/brief.md" --tier trivial > "$T/out.txt" 2>&1; echo $?; }
 
 check "delegate ok exits 0"            0 "$(run ok)"
 check "delegate prints conversation id" 1 "$(grep -c '^conversation_id=c1$' "$T/out.txt")"
 check "delegate prints report"          1 "$(grep -c '^report={"status": "done"' "$T/out.txt")"
 check "delegate no structured -> 3"     3 "$(run nostruct)"
 check "delegate agy crash -> 2"         2 "$(run crash)"
-check "delegate bad effort -> 1"        1 "$(AGY="$T/agy" bash "$HERE/delegate.sh" --repo "$T/repo" --name t --brief "$T/brief.md" --effort huge >/dev/null 2>&1; echo $?)"
-check "delegate bad name -> 1"          1 "$(AGY="$T/agy" bash "$HERE/delegate.sh" --repo "$T/repo" --name 'a b' --brief "$T/brief.md" --effort low >/dev/null 2>&1; echo $?)"
+check "delegate bad tier -> 1"           1 "$(AGY="$T/agy" bash "$HERE/delegate.sh" --repo "$T/repo" --name t --brief "$T/brief.md" --tier huge >/dev/null 2>&1; echo $?)"
+check "delegate bad name -> 1"          1 "$(AGY="$T/agy" bash "$HERE/delegate.sh" --repo "$T/repo" --name 'a b' --brief "$T/brief.md" --tier trivial >/dev/null 2>&1; echo $?)"
 
 # verify.sh
 mkdir -p "$T/node" "$T/py/tests" "$T/empty" "$T/custom/.agy"
@@ -44,15 +44,21 @@ check "verify.cmd fail -> 1"            1 "$(bash "$HERE/verify.sh" "$T/custom" 
 
 check "delegate prints model"           1 "$(grep -c '^model=gemini-4-hydrogen-low$' "$T/out.txt")"
 
-# pick-model.sh: plan-aware ranking (fresh cache per case)
+# pick-model.sh: tier -> most fitting (model, effort) on the plan (fresh cache per case)
 pick() { rm -rf "$T/cache"; MODELS="$1" AGY="$T/agy" bash "$HERE/pick-model.sh" "${@:2}" 2>/dev/null; }
 L_CN='gemini-4-neon-low\tN\ngemini-4-neon-high\tN\ngemini-4-carbon-low\tC\ngemini-4-carbon-medium\tC\ngemini-4-carbon-high\tC\ngemini-3.8-flash-low\tF\nclaude-opus-4-6-thinking\tX\n'
-check "pick: carbon beats neon"          gemini-4-carbon-medium "$(pick "$L_CN" --effort medium)"
-check "pick: xhigh falls back to high"   gemini-4-carbon-high   "$(pick "$L_CN" --effort xhigh)"
-check "pick: scout prefers flash"        gemini-3.8-flash-low   "$(pick "$L_CN" --role scout --effort medium)"
-check "pick: env override order"         gemini-4-neon-high     "$(AGY_DELEGATE_BUILD=gemini-4-neon pick "$L_CN" --effort xhigh)"
-check "pick: unknown gemini fallback"    gemini-5-zeta-low      "$(pick 'gemini-5-zeta-low\tZ\n' --effort high)"
-check "pick: nothing usable -> 2"        2 "$(pick 'claude-opus-4-6-thinking\tX\n' --effort low >/dev/null; echo $?)"
+L_HF='gemini-4-hydrogen-low\tH\ngemini-4-hydrogen-medium\tH\ngemini-4-hydrogen-high\tH\ngemini-4-hydrogen-xhigh\tH\ngemini-3.8-flash-low\tF\ngemini-3.8-flash-medium\tF\ngemini-3.8-flash-high\tF\n'
+check "pick: trivial uses cheap flash"     gemini-3.8-flash-medium "$(pick "$L_HF" --tier trivial)"
+check "pick: complex uses hydrogen-high"   gemini-4-hydrogen-high  "$(pick "$L_HF" --tier complex)"
+check "pick: moderate on carbon plan"      gemini-4-carbon-medium  "$(pick "$L_CN" --tier moderate)"
+check "pick: simple skips missing pairs"   gemini-4-carbon-low     "$(pick "$L_CN" --tier simple)"
+check "pick: scout on carbon plan"         gemini-3.8-flash-low    "$(pick "$L_CN" --tier scout)"
+check "pick: hard -> nearest effort"       gemini-4-carbon-high    "$(pick "$L_CN" --tier hard)"
+echo '{"tiers":{"simple":[["gemini-4-neon","high"]]}}' > "$T/user.json"
+check "pick: user config retunes tier"     gemini-4-neon-high      "$(AGY_DELEGATE_CONFIG="$T/user.json" pick "$L_CN" --tier simple)"
+check "pick: unknown plan fallback"        gemini-5-zeta-low       "$(pick 'gemini-5-zeta-low\tZ\n' --tier complex)"
+check "pick: nothing usable -> 2"          2 "$(pick 'claude-opus-4-6-thinking\tX\n' --tier simple >/dev/null; echo $?)"
+check "pick: bad tier -> 1"                1 "$(pick "$L_CN" --tier huge >/dev/null; echo $?)"
 
 # worktree.sh: parallel phases on separate branches
 G="$T/proj"; W="$HERE/worktree.sh"

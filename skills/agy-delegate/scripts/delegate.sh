@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Run one agy round and print a compact, parseable summary.
-# Usage: delegate.sh --repo DIR --name NAME --brief FILE --effort low|medium|high|xhigh
-#                    [--role build|scout] [--model ID] [--resume CONVERSATION_ID] [--round N]
+# Usage: delegate.sh --repo DIR --name NAME --brief FILE --tier scout|trivial|simple|moderate|complex|hard
+#                    [--model ID] [--resume CONVERSATION_ID] [--round N]
 #                    [--timeout 30m] [--edits-only] [--log-dir DIR]
-# Model: --model wins; else pick-model.sh picks the best family this account has for --role.
+# Model: --model wins; else pick-model.sh picks the most fitting (model, effort) for --tier on this plan.
 # Exit: 0 ok · 1 usage · 2 agy failed/timed out · 3 no valid structured report
 set -uo pipefail
 
@@ -11,27 +11,26 @@ AGY="${AGY:-agy}"                      # override for tests
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCHEMA="$HERE/../schemas/report.schema.json"
 
-repo="" name="" brief="" effort="" resume="" round=1 tmo="30m" mode=() role="build" model="" logdir=""
+repo="" name="" brief="" tier="" resume="" round=1 tmo="30m" mode=() model="" logdir=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) repo="$2"; shift 2 ;;
     --name) name="$2"; shift 2 ;;
     --brief) brief="$2"; shift 2 ;;
-    --effort) effort="$2"; shift 2 ;;
+    --tier) tier="$2"; shift 2 ;;
     --resume) resume="$2"; shift 2 ;;
     --round) round="$2"; shift 2 ;;
     --timeout) tmo="$2"; shift 2 ;;
     --edits-only) mode=(--mode accept-edits); shift ;;
-    --role) role="$2"; shift 2 ;;
     --model) model="$2"; shift 2 ;;
     --log-dir) logdir="$2"; shift 2 ;;
     *) echo "unknown arg: $1" >&2; exit 1 ;;
   esac
 done
 
-[ -n "$repo" ] && [ -n "$name" ] && [ -n "$brief" ] && [ -n "$effort" ] || {
-  echo "usage: delegate.sh --repo DIR --name NAME --brief FILE --effort low|medium|high|xhigh [--resume ID] [--round N]" >&2; exit 1; }
-case "$effort" in low|medium|high|xhigh) ;; *) echo "bad effort: $effort" >&2; exit 1 ;; esac
+[ -n "$repo" ] && [ -n "$name" ] && [ -n "$brief" ] && { [ -n "$tier" ] || [ -n "$model" ]; } || {
+  echo "usage: delegate.sh --repo DIR --name NAME --brief FILE --tier scout|trivial|simple|moderate|complex|hard [--model ID] [--resume ID] [--round N]" >&2; exit 1; }
+case "$tier" in ""|scout|trivial|simple|moderate|complex|hard) ;; *) echo "bad tier: $tier" >&2; exit 1 ;; esac
 [ -d "$repo" ] || { echo "repo not found: $repo" >&2; exit 1; }
 [ -f "$brief" ] || { echo "brief not found: $brief" >&2; exit 1; }
 case "$name" in *[!A-Za-z0-9._-]*) echo "name must be [A-Za-z0-9._-]" >&2; exit 1 ;; esac
@@ -41,7 +40,7 @@ for p in python3 python; do "$p" -c "" 2>/dev/null && { PY="$p"; break; }; done
 [ -n "$PY" ] || { echo "python is required to parse agy output" >&2; exit 1; }
 
 if [ -z "$model" ]; then
-  model="$(AGY="$AGY" bash "$HERE/pick-model.sh" --role "$role" --effort "$effort")" || { echo "AGY_FAILED no model"; exit 2; }
+  model="$(AGY="$AGY" bash "$HERE/pick-model.sh" --tier "$tier")" || { echo "AGY_FAILED no model"; exit 2; }
 fi
 echo "model=$model"
 
