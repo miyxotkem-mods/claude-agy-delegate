@@ -1,21 +1,29 @@
 #!/usr/bin/env bash
 # Detect and run the project's checks; Claude's independent verdict, not Gemini's.
-# Usage: verify.sh REPO [--dry-run] [--phase NAME]
+# Usage: verify.sh REPO [--dry-run] [--phase NAME] [--save-baseline FILE | --baseline FILE]
 # Commands come from .agy/verify-NAME.cmd (with --phase), else .agy/verify.cmd (one per line), else auto-detected.
 # In a phase worktree these files are read from the main checkout (.agy/ is gitignored).
 # Each command runs with CI=1 (no watch mode / prompts) and a time limit: AGY_VERIFY_TIMEOUT (default 20m).
+# --save-baseline FILE records PASS/FAIL per command (run it on the base commit, before workers start).
+# --baseline FILE: a command that also failed in FILE is reported KNOWN_FAIL and does not fail the run;
+#   one that passed there and fails now is a FAIL. Granularity is per command, not per test case.
 # Exit: 0 all pass · 1 something failed · 4 nothing to run
 set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
 
-repo="${1:?usage: verify.sh REPO [--dry-run] [--phase NAME]}"; shift
-dry="" phase=""
+repo="${1:?usage: verify.sh REPO [--dry-run] [--phase NAME] [--save-baseline FILE | --baseline FILE]}"; shift
+dry="" phase="" save_bl="" use_bl=""
+abspath() { case "$1" in /*) echo "$1" ;; *) echo "$PWD/$1" ;; esac; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) dry="--dry-run"; shift ;;
-    --phase) phase="$2"; shift 2 ;;
+    --phase) phase="${2:?--phase needs a name}"; shift 2 ;;
+    --save-baseline) save_bl="$(abspath "${2:?--save-baseline needs a file}")"; shift 2 ;;
+    --baseline) use_bl="$(abspath "${2:?--baseline needs a file}")"; shift 2 ;;
     *) echo "unknown arg: $1" >&2; exit 1 ;;
   esac
 done
+[ -n "$use_bl" ] && [ ! -f "$use_bl" ] && { echo "baseline not found: $use_bl" >&2; exit 1; }
 cd "$repo" || { echo "repo not found: $repo" >&2; exit 1; }
 
 PY=""
@@ -70,7 +78,6 @@ fi
 
 tmo="${AGY_VERIFY_TIMEOUT:-20m}"
 # time limit: GNU timeout, gtimeout (Homebrew coreutils on macOS), else the bundled python runner
-HERE="$(cd "$(dirname "$0")" && pwd)"
 timer="${AGY_VERIFY_TIMER:-auto}"
 lim=()
 case "$timer" in
@@ -83,14 +90,21 @@ case "$timer" in
   none) ;;
   *) lim=("$timer" -k 10s "$tmo") ;;
 esac
-fail=0
+fail=0 known=0
+[ -n "$save_bl" ] && [ -z "$dry" ] && { mkdir -p "$(dirname "$save_bl")"; : > "$save_bl"; }
+failed_before() { [ -n "$use_bl" ] && grep -qxF "FAIL	$1" "$use_bl"; }
 for c in "${cmds[@]}"; do
   if [ "$dry" = "--dry-run" ]; then echo "WOULD_RUN $c"; continue; fi
   log="$(CI=1 ${lim[@]+"${lim[@]}"} bash -c "$c" 2>&1 </dev/null)"; rc=$?
   [ $rc -eq 124 ] && [ ${#lim[@]} -gt 0 ] && log="$log
 TIMEOUT after $tmo (watch mode or a hang?)"
+  [ -n "$save_bl" ] && { [ $rc -eq 0 ] && printf 'PASS\t%s\n' "$c" || printf 'FAIL\t%s\n' "$c"; } >> "$save_bl"
   if [ $rc -eq 0 ]; then
     echo "PASS $c"
+  elif failed_before "$c"; then
+    known=$((known + 1))
+    echo "KNOWN_FAIL($rc) $c   (failed on the baseline too)"
+    printf '%s\n' "$log" | tail -n 10 | sed 's/^/    /'
   else
     fail=1
     echo "FAIL($rc) $c"
@@ -98,4 +112,6 @@ TIMEOUT after $tmo (watch mode or a hang?)"
   fi
 done
 [ "$dry" = "--dry-run" ] && exit 0
+[ $known -gt 0 ] && echo "note: $known command(s) failed on the baseline too and were not counted; check they did not get worse"
+[ -n "$save_bl" ] && echo "baseline saved: $save_bl"
 exit $fail

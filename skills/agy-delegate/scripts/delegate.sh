@@ -13,6 +13,10 @@
 # Exit: 0 ok · 1 usage · 2 agy failed/timed out · 3 no valid structured report
 #       6 worker touched control files (restored) · 7 --read-only run changed files
 #       8 worker rewrote history or switched branch (not undone; inspect git reflog)
+# Workers at once: AGY_MAX_WORKERS (default 3, 0 = no limit) across all repos on this machine; a run waits
+#   for a free slot (AGY_SLOT_WAIT seconds, default 3600). Rate limit / quota errors (AGY_QUOTA_RE) are retried
+#   AGY_QUOTA_RETRIES times (default 3) with backoff from AGY_QUOTA_WAIT seconds (default 30), but only if
+#   the failed attempt changed nothing; otherwise it prints QUOTA_HIT so the round can be resumed later.
 set -uo pipefail
 
 AGY="${AGY:-agy}"                      # override for tests
@@ -73,7 +77,12 @@ err="$logdir/run-$name-$round.err"
 # - Claude's control files: .agy/ is gitignored, so edits there never show in the diff; they are restored
 snap="$(mktemp -d "${TMPDIR:-/tmp}/agy-delegate.XXXXXX")" || exit 1
 rwt=""
-cleanup() { [ -n "$rwt" ] && git -C "$repo" worktree remove --force "$rwt" >/dev/null 2>&1; rm -rf "$snap"; }
+slot=""
+cleanup() {
+  [ -n "$rwt" ] && git -C "$repo" worktree remove --force "$rwt" >/dev/null 2>&1
+  [ -n "$slot" ] && [ "$(cat "$slot/pid" 2>/dev/null)" = "$$" ] && rm -rf "$slot"
+  rm -rf "$snap"
+}
 trap cleanup EXIT
 is_git=""; git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 && is_git=1
 base="" branch0=""
@@ -103,6 +112,37 @@ if [ -n "$ro" ] && [ -n "$base" ]; then
   fi
 fi
 
+# worker slots: one directory per slot, created atomically with mkdir; a slot whose owner died is reclaimed
+slots_dir="${AGY_DELEGATE_CACHE:-$HOME/.cache/agy-delegate}/slots"
+max_workers="${AGY_MAX_WORKERS:-3}"
+acquire_slot() {
+  case "$max_workers" in ''|*[!0-9]*) max_workers=3 ;; esac
+  [ "$max_workers" -eq 0 ] && return 0
+  mkdir -p "$slots_dir"
+  local t0=$SECONDS said="" i d p
+  while :; do
+    for i in $(seq 1 "$max_workers"); do
+      d="$slots_dir/$i"
+      if mkdir "$d" 2>/dev/null; then echo $$ > "$d/pid"; slot="$d"; return 0; fi
+      p="$(cat "$d/pid" 2>/dev/null)"
+      if { [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; } ||
+         { [ -z "$p" ] && [ -n "$(find "$d" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; then
+        # stale: move it away atomically, then put it back if someone else had just claimed it
+        if mv "$d" "$d.stale.$$" 2>/dev/null; then
+          q="$(cat "$d.stale.$$/pid" 2>/dev/null)"
+          if [ -n "$q" ] && [ "$q" != "$p" ] && kill -0 "$q" 2>/dev/null; then mv "$d.stale.$$" "$d" 2>/dev/null
+          else rm -rf "$d.stale.$$"; fi
+        fi
+      fi
+    done
+    [ -z "$said" ] && { echo "note: $max_workers workers already running, waiting for a free slot" >&2; said=1; }
+    [ $((SECONDS - t0)) -ge "${AGY_SLOT_WAIT:-3600}" ] && return 1
+    sleep 2
+  done
+}
+acquire_slot || { echo "AGY_FAILED no free worker slot after ${AGY_SLOT_WAIT:-3600}s (AGY_MAX_WORKERS=$max_workers)"; exit 2; }
+tree0w="$(tree_state "$workdir")"; head0w="$(git -C "$workdir" rev-parse -q --verify HEAD 2>/dev/null)"
+
 run_agy() {
   # shortcut: brief goes in argv, Windows caps a command line at ~32k chars; switch to --input-format stream-json if briefs grow that big
   args=(-p "$(cat "$brief")" --model "$model" --output-format json
@@ -124,6 +164,21 @@ if [ $rc -ne 0 ] && [ -n "$picked" ] && grep -Eiq "$model_re" "$err" "$out" 2>/d
   echo "model=$model"
   run_agy
 fi
+
+# rate limit / quota: back off and retry, but never re-run a round that already changed files
+quota_re="${AGY_QUOTA_RE:-rate.?limit|quota|resource.?exhausted|too many requests|(^|[^0-9])429([^0-9]|$)|overloaded|try again later}"
+qtry=0; qmax="${AGY_QUOTA_RETRIES:-3}"; qwait="${AGY_QUOTA_WAIT:-30}"
+while [ $rc -ne 0 ] && grep -Eiq "$quota_re" "$err" "$out" 2>/dev/null; do
+  if [ "$tree0w" != "$(tree_state "$workdir")" ] || [ "$head0w" != "$(git -C "$workdir" rev-parse -q --verify HEAD 2>/dev/null)" ]; then
+    echo "QUOTA_HIT: agy hit a rate limit/quota after changing files; not retrying. Resume later with --resume <conversation_id>"; break
+  fi
+  if [ $qtry -ge "$qmax" ]; then echo "QUOTA_EXHAUSTED: still rate limited after $qmax retries; wait and run the round again"; break; fi
+  w=$(( qwait * (1 << qtry) )); [ "$qwait" -gt 0 ] && w=$(( w + RANDOM % qwait ))
+  qtry=$((qtry + 1))
+  echo "note: agy hit a rate limit/quota, retry $qtry/$qmax in ${w}s" >&2
+  sleep "$w"
+  run_agy
+done
 
 guard=0
 setg() { [ $guard -eq 0 ] && guard=$1; }

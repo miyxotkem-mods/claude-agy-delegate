@@ -241,4 +241,106 @@ for run in 1 2 3; do
 done
 check "parallel cache refresh: all picks ok, cache intact, no temp files (3 runs)" 0 "$pbad"
 
+# ================= v1.6: slots, quota backoff, baseline, team.sh =================
+cat > "$T/agy5" <<'EOF5'
+#!/usr/bin/env bash
+if [ "$1" = models ]; then printf 'gemini-4-hydrogen-low\tH\n'; exit 0; fi
+OK='"status":"done","files_changed":[],"commands_run":[],"out_of_scope_edits":[],"unsure":[],"summary":"s"'
+ok() { echo "{\"conversation_id\":\"cv-$(basename "$PWD")\",\"status\":\"SUCCESS\",\"usage\":{\"total_tokens\":10},\"duration_seconds\":3,\"structured_output\":{$OK}}"; }
+case "$STUB" in
+  sleep)  sleep 1; ok ;;
+  quota)  n=$(cat "$CNT" 2>/dev/null || echo 0); echo $((n+1)) > "$CNT"
+          if [ "$n" -lt "${QFAIL:-2}" ]; then echo "Error 429: Too Many Requests" >&2; exit 1; fi; ok ;;
+  quotaedit) echo z >> f.txt; echo "RESOURCE_EXHAUSTED: quota" >&2; exit 1 ;;
+  team)   case "$(basename "$PWD")" in
+            pa) echo a2 >> src/a/x.txt ;;
+            pb) if [ -n "$FIXED" ]; then git checkout -q shared.txt; else echo b2 >> src/b/y.txt; echo s >> shared.txt; fi ;;
+          esac; ok ;;
+  *) ok ;;
+esac
+EOF5
+chmod +x "$T/agy5"
+d5() { AGY="$T/agy5" bash "$HERE/delegate.sh" --repo "$R" --brief "$T/brief.md" --tier simple "$@"; }
+
+# worker slots: 2 runs with AGY_MAX_WORKERS=1 run one after the other; a dead owner's slot is reclaimed
+rm -rf "$T/cache"; t0=$SECONDS
+STUB=sleep AGY_MAX_WORKERS=1 d5 --name s1 > "$T/s1.txt" 2>&1 & STUB=sleep AGY_MAX_WORKERS=1 d5 --name s2 > "$T/s2.txt" 2>&1 & wait
+check "slots: both runs succeed"         "2" "$(grep -l '^report=' "$T/s1.txt" "$T/s2.txt" | wc -l | tr -d ' ')"
+check "slots: second run waited"         1 "$(cat "$T/s1.txt" "$T/s2.txt" | grep -c 'waiting for a free slot')"
+check "slots: released after the runs"   0 "$(ls "$T/cache/slots" | wc -l | tr -d ' ')"
+mkdir -p "$T/cache/slots/1"; echo 999999 > "$T/cache/slots/1/pid"
+check "slots: dead owner's slot reclaimed" 0 "$(STUB=ok AGY_MAX_WORKERS=1 AGY_SLOT_WAIT=5 d5 --name s3 >/dev/null 2>&1; echo $?)"
+mkdir -p "$T/cache/slots/1"; echo $$ > "$T/cache/slots/1/pid"
+check "slots: busy slot times out -> 2"  2 "$(STUB=ok AGY_MAX_WORKERS=1 AGY_SLOT_WAIT=1 d5 --name s4 >/dev/null 2>&1; echo $?)"
+rm -rf "$T/cache/slots"
+
+# quota backoff
+rm -f "$T/cnt"
+check "quota: retried until it passes"   "0 3" "$(STUB=quota CNT="$T/cnt" AGY_QUOTA_WAIT=0 d5 --name q1 >/dev/null 2>&1; echo $?) $(cat "$T/cnt")"
+rm -f "$T/cnt"
+check "quota: gives up after retries -> 2" "2 1" "$(STUB=quota QFAIL=9 CNT="$T/cnt" AGY_QUOTA_WAIT=0 AGY_QUOTA_RETRIES=2 d5 --name q2 > "$T/q2.txt" 2>&1; echo $?) $(grep -c '^QUOTA_EXHAUSTED' "$T/q2.txt")"
+check "quota after edits: no retry"      "2 1" "$(STUB=quotaedit AGY_QUOTA_WAIT=0 d5 --name q3 > "$T/q3.txt" 2>&1; echo $?) $(grep -c '^QUOTA_HIT' "$T/q3.txt")"
+git -C "$R" checkout -q f.txt
+
+# verify.sh baseline
+B="$T/bl"; mkdir -p "$B/.agy"; printf 'true\nfalse\ntest ! -f broken\n' > "$B/.agy/verify.cmd"
+check "baseline: save (has a failure) -> 1" 1 "$(bash "$HERE/verify.sh" "$B" --save-baseline "$B/.agy/baseline.txt" >/dev/null; echo $?)"
+check "baseline: known failure ignored -> 0" "0 1" "$(bash "$HERE/verify.sh" "$B" --baseline "$B/.agy/baseline.txt" > "$T/bl.txt"; echo $?) $(grep -c '^KNOWN_FAIL' "$T/bl.txt")"
+touch "$B/broken"
+check "baseline: new failure counts -> 1"   1 "$(bash "$HERE/verify.sh" "$B" --baseline "$B/.agy/baseline.txt" >/dev/null; echo $?)"
+check "verify via relative path + python timer" 0 "$(cd "$HERE/.." && printf 'true\n' > "$T/slow/.agy/verify.cmd" && AGY_VERIFY_TIMER=python bash scripts/verify.sh "$T/slow" >/dev/null 2>&1; echo $?)"
+
+# team.sh: scout -> two parallel phases -> fix round -> merge -> Claude's integrate phase
+TM="$HERE/team.sh"; P="$T/team"
+mkdir -p "$P/src/a" "$P/src/b" && git -C "$P" init -q -b main && git -C "$P" config user.email t@t && git -C "$P" config user.name t
+echo a > "$P/src/a/x.txt"; echo b > "$P/src/b/y.txt"; echo s > "$P/shared.txt"; echo .agy/ > "$P/.gitignore"
+git -C "$P" add -A && git -C "$P" commit -qm init
+mkdir -p "$P/.agy"; for b in scout pa pb; do echo "brief $b" > "$P/.agy/brief-$b.md"; done
+cat > "$P/.agy/plan.json" <<'EOF6'
+{"goal": "t", "integration_branch": "main", "phases": [
+  {"id": "scout", "tier": "scout",  "depends_on": [],             "owns": [],            "status": "pending"},
+  {"id": "pa",    "tier": "simple", "depends_on": ["scout"],      "owns": ["src/a/**"],  "status": "pending"},
+  {"id": "pb",    "tier": "simple", "depends_on": ["scout"],      "owns": ["src/b"],     "status": "pending"},
+  {"id": "integ", "tier": "claude", "depends_on": ["pa", "pb"],   "owns": ["shared.txt"],"status": "pending"}]}
+EOF6
+export AGY="$T/agy5" STUB=team AGY_QUOTA_WAIT=0
+check "team: plan validates"            "PLAN_OK" "$(bash "$TM" validate "$P")"
+cp "$P/.agy/plan.json" "$T/plan.ok"
+sed 's#"src/b"#"src/a/sub"#' "$T/plan.ok" > "$P/.agy/plan.json"
+check "team: overlapping owns rejected" 1 "$(bash "$TM" validate "$P" >/dev/null; echo $?)"
+sed 's#\["scout"\],      "owns": \["src/a#["pb"],      "owns": ["src/a#; s#"depends_on": \["scout"\],      "owns": \["src/b"\]#"depends_on": ["pa"], "owns": ["src/b"]#' "$T/plan.ok" > "$P/.agy/plan.json"
+check "team: dependency cycle rejected" 1 "$(bash "$TM" validate "$P" 2>/dev/null | grep -c 'cycle')"
+cp "$T/plan.ok" "$P/.agy/plan.json"
+check "team: next is the scout"         "launch scout" "$(bash "$TM" next "$P")"
+check "team: claude phase can't launch" 1 "$(bash "$TM" launch "$P" integ >/dev/null 2>&1; echo $?)"
+check "team: deps not done -> refused"  1 "$(bash "$TM" launch "$P" pa >/dev/null 2>&1; echo $?)"
+check "team: launch scout"              0 "$(bash "$TM" launch "$P" scout >/dev/null 2>&1; echo $?)"
+check "team: scout -> review"           "review" "$(python3 -c 'import json,sys;print([p for p in json.load(open(sys.argv[1]))["phases"] if p["id"]=="scout"][0]["status"])' "$P/.agy/plan.json")"
+bash "$TM" set "$P" scout status=done >/dev/null
+check "team: next respects max workers" "launch pa" "$(AGY_MAX_WORKERS=1 bash "$TM" next "$P")"
+check "team: next lists both phases"    "launch pa|launch pb" "$(bash "$TM" next "$P" | paste -sd'|')"
+bash "$TM" launch "$P" pa >/dev/null 2>&1 & bash "$TM" launch "$P" pb >/dev/null 2>&1 & wait
+check "team: both phases in review"     "review review" "$(python3 -c 'import json,sys;d={p["id"]:p for p in json.load(open(sys.argv[1]))["phases"]};print(d["pa"]["status"],d["pb"]["status"])' "$P/.agy/plan.json")"
+check "team: pa stays in its owns"      0 "$(bash "$TM" check "$P" pa >/dev/null; echo $?)"
+check "team: pb edited shared.txt -> 9" 9 "$(bash "$TM" check "$P" pb >/dev/null; echo $?)"
+check "team: merge refuses pb -> 9"     9 "$(bash "$TM" merge "$P" pb >/dev/null 2>&1; echo $?)"
+check "team: fix needs the fix request" 1 "$(bash "$TM" fix "$P" pb >/dev/null 2>&1; echo $?)"
+echo "revert shared.txt" > "$P/.agy/fix-pb-1.md"
+check "team: fix round resumes"         0 "$(FIXED=1 bash "$TM" fix "$P" pb > "$T/fix.txt" 2>&1; echo $?)"
+check "team: fix used --resume, round 2" "2 cv-pb" "$(python3 -c 'import json,sys;d={p["id"]:p for p in json.load(open(sys.argv[1]))["phases"]};print(d["pb"]["round"],d["pb"]["conversation_id"])' "$P/.agy/plan.json")"
+check "team: pb back inside its owns"   0 "$(bash "$TM" check "$P" pb >/dev/null; echo $?)"
+check "team: merge pa"                  0 "$(bash "$TM" merge "$P" pa >/dev/null 2>&1; echo $?)"
+check "team: merge pb"                  0 "$(bash "$TM" merge "$P" pb >/dev/null 2>&1; echo $?)"
+check "team: both changes on main"      "a2 b2" "$(tail -1 "$P/src/a/x.txt") $(tail -1 "$P/src/b/y.txt")"
+check "team: worktrees removed"         1 "$(git -C "$P" worktree list | wc -l | tr -d ' ')"
+check "team: next is Claude's phase"    "claude integ" "$(bash "$TM" next "$P")"
+bash "$TM" set "$P" integ status=done >/dev/null
+check "team: all done"                  "ALL_DONE" "$(bash "$TM" next "$P")"
+check "team: report counts pb rounds"   "pb 2 20" "$(bash "$TM" report "$P" | awk -F'\t' '$1=="pb"{print $1, $4, $5}')"
+check "team: bad status rejected"       1 "$(bash "$TM" set "$P" pa status=bogus >/dev/null 2>&1; echo $?)"
+# 12 concurrent writers: the lock keeps every update
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do bash "$TM" set "$P" integ "k$i=$i" >/dev/null & done; wait
+check "team: concurrent set keeps all"  12 "$(python3 -c 'import json,sys;p=[p for p in json.load(open(sys.argv[1]))["phases"] if p["id"]=="integ"][0];print(sum(1 for k in p if k.startswith("k")))' "$P/.agy/plan.json")"
+unset AGY STUB AGY_QUOTA_WAIT
+
 [ $fails -eq 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

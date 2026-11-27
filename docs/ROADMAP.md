@@ -19,15 +19,14 @@ Still open after v1.5: restore/rejection happens after the run, so a worker can 
 on disk while it runs (only a sandbox, item 9, fixes that); `CONTROL_FILE_NEW`/`PLAN_CHANGED` cannot tell a
 worker's write from Claude's own concurrent write, so they warn instead of reverting.
 
-## v1.6: one orchestrator command for the whole team
-1. **`team.sh` driven by `.agy/plan.json`.** Commands: `status`, `next` (phases whose `depends_on` are merged and whose `owns` don't overlap a running phase), `launch PHASE`, `mark PHASE STATUS`. Claude still decides; the script just stops Claude from losing track after 5+ phases or a context compaction.
-   Done when: an interrupted parallel run resumes from `team.sh status` alone.
-2. **Ownership check as a script, not a checklist line.** `worktree.sh check REPO PHASE` compares `git diff --name-only <base>` with the phase's `owns` globs; exit 9 lists offenders.
-3. **Concurrency limit + quota backoff.** A lock directory caps live workers (default 3, `AGY_MAX_WORKERS`). On a rate-limit / quota message in `run-*.err`, wait and retry with jitter instead of failing the phase.
-4. **Baseline for pre-existing failures.** `verify.sh --save-baseline` / `--against-baseline`: a phase only fails on checks that were green on `base`.
+## v1.6 (done): one orchestrator command for the whole team
+- `team.sh` over `.agy/plan.json`: `validate` (deps, cycles, overlapping `owns` of phases that can run together), `status`, `next` (`launch` / `review` / `claude` / `failed` / `wait` / `blocked` / `ALL_DONE`), `launch`, `fix` (resumes the conversation), `check`, `merge`, `set`, `report`. Plan writes are locked and atomic; every round goes to `.agy/ledger.jsonl`.
+- Ownership check as a script: `team.sh check` (exit 9), also enforced by `team.sh merge`.
+- Worker slots: `AGY_MAX_WORKERS` (default 3) across the machine; runs wait for a slot, dead owners' slots are reclaimed. Rate-limit / quota errors are retried with exponential backoff, but only when the failed attempt changed nothing.
+- `verify.sh --save-baseline` / `--baseline`: checks that already failed on the base commit don't fail a phase (per command, not per test case).
 
 ## v1.7: smarter workers, cheaper rounds
-5. **Ledger** (`.agy/ledger.jsonl`): one line per round — phase, tier, model, tokens, seconds, verdict. Report totals per phase; feed it back into tier choice ("simple briefs on this repo fail on flash 60% of the time → start at hydrogen").
+5. **Ledger-driven tier choice.** The ledger exists since v1.6 (`team.sh report`); next: feed it back into tier choice ("simple briefs on this repo fail on flash 60% of the time → start at hydrogen").
 6. **Context pack per brief.** Scout output stored as `.agy/map.md`; every build brief gets the relevant slice (files, conventions, test command) so workers don't re-explore.
 7. **Specialist roles via brief templates**: `test-writer` (writes failing tests from acceptance criteria before the implementer starts), `reviewer` (second-opinion Gemini at a different model reviewing a diff; Claude still makes the call), `docs`. Test-first split: one worker writes tests, another implements against them — the implementer cannot weaken tests it didn't own (`owns` excludes test files).
 8. **Best-of-N for hard phases.** Launch the same brief on 2 models in 2 worktrees, Claude keeps the one that passes verify with the smaller diff.

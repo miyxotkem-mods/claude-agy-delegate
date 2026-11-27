@@ -59,7 +59,7 @@ Lists follow the published ranking carbon > neon > hydrogen > 3.8-flash: weaker 
 5. Up to 3 fix rounds (`delegate.sh --resume <conversation_id>`), then stop and report
 6. Report: passed/not, tier → model, rounds, tokens, evidence
 
-Parallel mode (big tasks): plan phases with non-overlapping file ownership in `.agy/plan.json` → `worktree.sh add` per phase → run workers in the background → review each with `verify.sh --phase` as it finishes → `worktree.sh commit` + `merge` one at a time (conflicts abort cleanly, exit 5) → full verify → Claude integrates shared files. Details: [references/parallel.md](skills/agy-delegate/references/parallel.md)
+Parallel mode (big tasks): plan phases with non-overlapping file ownership in `.agy/plan.json` → `team.sh validate` → loop on `team.sh next`: `launch` each ready phase in the background (own worktree, at most `AGY_MAX_WORKERS` at once, rate limits retried with backoff) → review each as it lands (`verify.sh --phase --baseline`, `team.sh check` for files outside `owns`) → `team.sh fix` or `team.sh merge` one at a time → Claude does the integrate phase → `team.sh report` (rounds, models, tokens per phase). Details: [references/parallel.md](skills/agy-delegate/references/parallel.md)
 
 ## Layout
 ```
@@ -67,6 +67,7 @@ skills/agy-delegate/
   SKILL.md                      the workflow Claude follows
   scripts/delegate.sh           one agy round → model, conversation_id, structured report
   scripts/pick-model.sh         task tier → most fitting (model, effort) from `agy models`
+  scripts/team.sh, team.py      parallel mode over .agy/plan.json: validate | status | next | launch | fix | check | merge | set | report
   scripts/worktree.sh           add | commit | merge | remove | list phase worktrees
   scripts/verify.sh             runs the project's checks (npm/pnpm/yarn/bun, pytest/ruff, cargo, go, make)
   scripts/selftest.sh           self-check with a stub agy: bash scripts/selftest.sh
