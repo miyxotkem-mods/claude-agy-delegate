@@ -35,7 +35,9 @@ mkdir -p "$T/node" "$T/py/tests" "$T/empty" "$T/custom/.agy"
 echo '{"scripts":{"test":"x","lint":"y"}}' > "$T/node/package.json"; touch "$T/node/pnpm-lock.yaml"
 check "verify detects pnpm lint+test"   "WOULD_RUN pnpm run lint|WOULD_RUN pnpm run test" "$(bash "$HERE/verify.sh" "$T/node" --dry-run | paste -sd'|')"
 touch "$T/py/pyproject.toml" "$T/py/tests/test_a.py"
-check "verify detects pytest"           "WOULD_RUN python -m pytest -q" "$(bash "$HERE/verify.sh" "$T/py" --dry-run)"
+check "verify detects pytest"           1 "$(bash "$HERE/verify.sh" "$T/py" --dry-run | grep -Ec '^WOULD_RUN python3? -m pytest -q$')"
+echo '{"dependencies":{"test":"1.0"},"scripts":{"build":"x"}}' > "$T/node/package.json"
+check "verify ignores dependency named test" "WOULD_RUN pnpm run build" "$(bash "$HERE/verify.sh" "$T/node" --dry-run)"
 check "verify nothing -> 4"             4 "$(bash "$HERE/verify.sh" "$T/empty" >/dev/null; echo $?)"
 printf 'true\r\n# comment\n' > "$T/custom/.agy/verify.cmd"
 check "verify.cmd pass -> 0"            0 "$(bash "$HERE/verify.sh" "$T/custom" >/dev/null; echo $?)"
@@ -113,5 +115,59 @@ check "retired model: retry succeeds"     0 "$(d2 --tier trivial)"
 check "retired model: switched model"     "model=gemini-3.8-flash-medium|model=gemini-4-hydrogen-low" "$(grep '^model=' "$T/out2.txt" | paste -sd'|')"
 check "forced unknown model: no retry"    2 "$(d2 --model gemini-9-fake-low)"
 check "forced unknown model: one attempt" 1 "$(grep -c '^model=' "$T/out2.txt")"
+
+# --- regressions for bugs found in review ---
+cat > "$T/agy3" <<'EOF3'
+#!/usr/bin/env bash
+if [ "$1" = models ]; then printf 'gemini-4-hydrogen-low\tH\n'; exit 0; fi
+OK='"status":"done","files_changed":[],"commands_run":[],"out_of_scope_edits":[],"unsure":[],"summary":"s"'
+case "$STUB" in
+  args)      echo "$*" > "$ARGS_OUT"; echo "{\"conversation_id\":\"c\",\"status\":\"SUCCESS\",\"structured_output\":{$OK}}" ;;
+  nullusage) echo "{\"conversation_id\":\"c\",\"status\":\"SUCCESS\",\"usage\":null,\"duration_seconds\":null,\"structured_output\":{$OK}}" ;;
+  badenum)   echo '{"conversation_id":"c","status":"SUCCESS","structured_output":{"status":"yolo","files_changed":[],"commands_run":[],"out_of_scope_edits":[],"unsure":[],"summary":"s"}}' ;;
+  missing)   echo '{"conversation_id":"c","status":"SUCCESS","structured_output":{"status":"done"}}' ;;
+  commit)    echo z >> f.txt; git commit -qam sneaky; echo "{\"conversation_id\":\"c\",\"status\":\"SUCCESS\",\"structured_output\":{$OK}}" ;;
+  edit)      echo z >> f.txt; echo "{\"conversation_id\":\"c\",\"status\":\"SUCCESS\",\"structured_output\":{$OK}}" ;;
+  tamper)    echo true > .agy/verify.cmd; echo "{\"conversation_id\":\"c\",\"status\":\"SUCCESS\",\"structured_output\":{$OK}}" ;;
+esac
+EOF3
+chmod +x "$T/agy3"; rm -rf "$T/cache"
+R="$T/rg"; mkdir -p "$R" && git -C "$R" init -q && git -C "$R" config user.email t@t && git -C "$R" config user.name t
+echo a > "$R/f.txt"; echo .agy/ > "$R/.gitignore"; git -C "$R" add -A && git -C "$R" commit -qm i
+d3() { STUB="$1" AGY="$T/agy3" bash "$HERE/delegate.sh" --repo "${REPO:-$R}" --name g --brief "$T/brief.md" --tier simple "${@:2}" > "$T/out3.txt" 2>&1; echo $?; }
+check "relative --repo -> absolute --add-dir" 0 "$(cd "$T" && ARGS_OUT="$T/args.txt" REPO=rg d3 args >/dev/null; grep -c -- "--add-dir rg " "$T/args.txt")"
+check "null usage/duration does not crash"   0 "$(d3 nullusage)"
+check "report enum is validated -> 3"        3 "$(d3 badenum)"
+check "report required keys checked -> 3"    3 "$(d3 missing)"
+check "prints base sha"                      1 "$(d3 nullusage >/dev/null; grep -c "^base=$(git -C "$R" rev-parse HEAD)$" "$T/out3.txt")"
+check "worker commit is flagged"             1 "$(d3 commit >/dev/null; grep -c '^HEAD_MOVED' "$T/out3.txt")"
+git -C "$R" reset -q --hard HEAD~1
+check "read-only violation -> 7"             7 "$(d3 edit --read-only)"
+git -C "$R" checkout -q f.txt
+check "read-only clean run -> 0"             0 "$(d3 nullusage --read-only)"
+mkdir -p "$R/.agy"; echo 'false' > "$R/.agy/verify.cmd"
+check "verify.cmd tamper -> 6"               6 "$(d3 tamper)"
+rm -f "$R/.agy/verify.cmd"
+
+# pick-model --list agrees with --tier (nearest-effort fallback)
+check "pick --list matches --tier"  "gemini-4-hydrogen-high" "$(rm -rf "$T/cache"; MODELS='gemini-4-hydrogen-high\tH\n' AGY="$T/agy" bash "$HERE/pick-model.sh" --list 2>/dev/null | awk '$1=="complex"{print $2}')"
+echo '{"tiers":{"simple":[["gemini-4-neon"]]}}' > "$T/bad.json"
+check "pick: bad user config ignored"   gemini-4-neon-low "$(AGY_DELEGATE_CONFIG="$T/bad.json" pick "$L_CN" --tier simple)"
+
+# verify.sh: per-command timeout and CI=1
+mkdir -p "$T/slow/.agy"; printf 'sleep 5\n' > "$T/slow/.agy/verify.cmd"
+check "verify timeout -> 1"   1 "$(AGY_VERIFY_TIMEOUT=1s bash "$HERE/verify.sh" "$T/slow" >/dev/null 2>&1; echo $?)"
+printf '[ "$CI" = 1 ]\n' > "$T/slow/.agy/verify.cmd"
+check "verify sets CI=1"      0 "$(bash "$HERE/verify.sh" "$T/slow" >/dev/null 2>&1; echo $?)"
+
+# worktree.sh: dirty main tree, re-add after interruption, --into
+WF=$(bash "$W" add "$G" pf); echo f >> "$WF/a.txt"; bash "$W" commit "$G" pf "f" >/dev/null
+echo dirty >> "$G/b.txt"
+check "merge refuses dirty main tree -> 1"  1 "$(bash "$W" merge "$G" pf >/dev/null 2>&1; echo $?)"
+git -C "$G" checkout -q b.txt
+check "re-add existing phase reuses it"     "$WF" "$(bash "$W" add "$G" pf 2>/dev/null)"
+check "merge --into wrong branch -> 1"      1 "$(bash "$W" merge "$G" pf --into nope >/dev/null 2>&1; echo $?)"
+check "merge --into right branch -> 0"      0 "$(bash "$W" merge "$G" pf --into main >/dev/null 2>&1; echo $?)"
+bash "$W" remove "$G" pf >/dev/null
 
 [ $fails -eq 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

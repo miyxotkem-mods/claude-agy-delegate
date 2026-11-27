@@ -54,8 +54,8 @@ Lists follow the published ranking carbon > neon > hydrogen > 3.8-flash: weaker 
 ## Workflow
 1. Scope + acceptance criteria (optional read-only scout run on unfamiliar code)
 2. Rate the tier; the model + effort follow from the account's plan; one tier up after 2 failed rounds
-3. Git checkpoint → fill a brief template → `scripts/delegate.sh` (agy with a JSON-schema report)
-4. Review: `scripts/verify.sh` (auto-detected or `.agy/verify.cmd` checks) + diff checklist; UI tasks add design critique + accessibility review
+3. Git checkpoint → fill a brief template → `scripts/delegate.sh` (agy with a JSON-schema report, validated; records the base commit, flags worker commits, edits to Claude's `.agy/verify*.cmd`, and writes during `--read-only` scout runs)
+4. Review: `scripts/verify.sh` (auto-detected or `.agy/verify.cmd` checks, run with `CI=1` and a time limit) + `git diff <base>` checklist; UI tasks add design critique + accessibility review
 5. Up to 3 fix rounds (`delegate.sh --resume <conversation_id>`), then stop and report
 6. Report: passed/not, tier → model, rounds, tokens, evidence
 

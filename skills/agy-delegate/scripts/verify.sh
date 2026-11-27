@@ -3,6 +3,7 @@
 # Usage: verify.sh REPO [--dry-run] [--phase NAME]
 # Commands come from .agy/verify-NAME.cmd (with --phase), else .agy/verify.cmd (one per line), else auto-detected.
 # In a phase worktree these files are read from the main checkout (.agy/ is gitignored).
+# Each command runs with CI=1 (no watch mode / prompts) and a time limit: AGY_VERIFY_TIMEOUT (default 20m).
 # Exit: 0 all pass · 1 something failed · 4 nothing to run
 set -uo pipefail
 
@@ -15,10 +16,18 @@ while [ $# -gt 0 ]; do
     *) echo "unknown arg: $1" >&2; exit 1 ;;
   esac
 done
-cd "$repo" || exit 1
+cd "$repo" || { echo "repo not found: $repo" >&2; exit 1; }
 
+PY=""
+for p in python3 python; do "$p" -c "" 2>/dev/null && { PY="$p"; break; }; done
 cmds=()
-has_script() { grep -Eq "\"$1\"[[:space:]]*:" package.json 2>/dev/null; }
+has_script() {
+  if [ -n "$PY" ]; then
+    "$PY" -c 'import json,sys; sys.exit(0 if sys.argv[1] in (json.load(open("package.json")).get("scripts") or {}) else 1)' "$1" 2>/dev/null
+  else  # no python: rough match anywhere in package.json
+    grep -Eq "\"$1\"[[:space:]]*:" package.json 2>/dev/null
+  fi
+}
 
 # .agy/ is gitignored, so a phase worktree has none: fall back to the main checkout's verify.cmd
 main=""
@@ -43,12 +52,11 @@ else
     [ -f pnpm-lock.yaml ] && pm=pnpm
     [ -f yarn.lock ] && pm=yarn
     [ -f bun.lockb ] || [ -f bun.lock ] && pm=bun
-    # shortcut: grep matches the key anywhere in package.json, fine unless a dependency is literally named "test"/"lint"/...
     for s in typecheck lint test build; do has_script "$s" && cmds+=("$pm run $s"); done
   fi
   if [ -f pyproject.toml ] || [ -f pytest.ini ] || [ -f setup.cfg ] || [ -d tests ]; then
     grep -qs "ruff" pyproject.toml && cmds+=("ruff check .")
-    [ -n "$(find . -path ./node_modules -prune -o \( -name 'test_*.py' -o -name '*_test.py' \) -print -quit 2>/dev/null)" ] && cmds+=("python -m pytest -q")
+    [ -n "$(find . \( -name node_modules -o -name .venv -o -name venv -o -name .git \) -prune -o \( -name 'test_*.py' -o -name '*_test.py' \) -print -quit 2>/dev/null)" ] && cmds+=("${PY:-python} -m pytest -q")
   fi
   [ -f Cargo.toml ] && cmds+=("cargo test")
   [ -f go.mod ] && cmds+=("go vet ./..." "go test ./...")
@@ -60,10 +68,14 @@ if [ ${#cmds[@]} -eq 0 ]; then
   exit 4
 fi
 
+tmo="${AGY_VERIFY_TIMEOUT:-20m}"
+lim=(); command -v timeout >/dev/null 2>&1 && lim=(timeout -k 10s "$tmo")
 fail=0
 for c in "${cmds[@]}"; do
   if [ "$dry" = "--dry-run" ]; then echo "WOULD_RUN $c"; continue; fi
-  log="$(bash -c "$c" 2>&1)"; rc=$?
+  log="$(CI=1 "${lim[@]}" bash -c "$c" 2>&1 </dev/null)"; rc=$?
+  [ $rc -eq 124 ] && [ ${#lim[@]} -gt 0 ] && log="$log
+TIMEOUT after $tmo (watch mode or a hang?)"
   if [ $rc -eq 0 ]; then
     echo "PASS $c"
   else

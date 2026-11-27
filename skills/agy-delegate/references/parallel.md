@@ -29,9 +29,9 @@ Rules for splitting:
 ## 2. Scout first (cheap, read-only)
 ```bash
 bash "SKILL_DIR/scripts/delegate.sh" --repo "<repo>" --name scout --tier scout \
-  --edits-only --brief "<repo>/.agy/brief-scout.md"
+  --read-only --brief "<repo>/.agy/brief-scout.md"
 ```
-The scout brief asks for a map: pages/components, styling approach, existing animation libraries, file paths, risks. It must not edit files (say so in the brief; check `git status` after). Claude uses the map to write the build briefs.
+The scout brief asks for a map: pages/components, styling approach, existing animation libraries, file paths, risks. It must not edit files (say so in the brief; `--read-only` exits 7 if it did). Claude uses the map to write the build briefs.
 
 ## 3. Launch workers, one worktree each
 Commit or stash first: workers branch from HEAD.
@@ -40,7 +40,7 @@ WT=$(bash "SKILL_DIR/scripts/worktree.sh" add "<repo>" hero)   # prints the work
 bash "SKILL_DIR/scripts/delegate.sh" --repo "$WT" --log-dir "<repo>/.agy" --name hero \
   --tier moderate --brief "<repo>/.agy/brief-hero.md"
 ```
-Run each `delegate.sh` with `run_in_background: true`, all ready phases in the same message. You are notified as each finishes — review that one right away; don't wait for the others.
+Run each `delegate.sh` with `run_in_background: true`, all ready phases in the same message. An interrupted run: `worktree.sh add` again prints the existing worktree (its work is kept). You are notified as each finishes — review that one right away; don't wait for the others.
 Projects that need dependencies in a fresh checkout: put the install command in `<repo>/.agy/setup.cmd` (e.g. `pnpm install --frozen-lockfile`); `worktree.sh add` runs it.
 
 ## 4. Review each phase as it lands
@@ -53,7 +53,7 @@ In the phase's worktree:
 
 ## 5. Merge one at a time
 ```bash
-bash "SKILL_DIR/scripts/worktree.sh" merge "<repo>" hero    # 0 MERGED · 5 CONFLICT (aborted, files listed)
+bash "SKILL_DIR/scripts/worktree.sh" merge "<repo>" hero --into <integration_branch>   # 0 MERGED · 5 CONFLICT (aborted, files listed) · 1 dirty tree / wrong branch
 bash "SKILL_DIR/scripts/verify.sh" "<repo>"                 # after every merge
 ```
 - Conflict, small → Claude resolves it in `<repo>` by hand, re-runs verify.
