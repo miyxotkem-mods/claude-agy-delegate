@@ -2,6 +2,8 @@
 # Pick the most fitting (model, effort) for a task tier from what this account's plan offers.
 # Usage: pick-model.sh --tier scout|trivial|simple|moderate|complex|hard [--list]
 # Prints the model id on stdout and the reason on stderr.
+# AGY_PICK_EXCLUDE=id1,id2 skips those exact models (a second opinion / race wants a different model);
+#   if nothing else fits, the excluded ones are used after all.
 # Exit: 0 ok · 1 usage · 2 no usable model / agy failed
 set -uo pipefail
 
@@ -61,8 +63,25 @@ def nearest(have, want):
     w = LEVELS.index(want)
     return ([l for l in LEVELS[w::-1] if l in have] + [l for l in LEVELS[w + 1:] if l in have])[0]
 
-def resolve(t):
+EXCLUDE = {x for x in os.environ.get("AGY_PICK_EXCLUDE", "").split(",") if x}
+
+def resolve(t, exclude=frozenset()):
     """(model, reason) for tier t, or (None, reason). --list and --tier share this."""
+    if exclude:
+        m, why = resolve(t)
+        cands = [(f, e) for f, e in tiers[t]]
+        for f, e in cands:
+            if e in fams.get(f, ()) and f"{f}-{e}" not in exclude:
+                return f"{f}-{e}", f"tier {t}: {f}-{e} (not {', '.join(sorted(exclude))})"
+        for f, e in cands:
+            if f in fams and f"{f}-{nearest(fams[f], e)}" not in exclude:
+                got = nearest(fams[f], e)
+                return f"{f}-{got}", f"tier {t}: {f}-{got} (nearest effort, not {', '.join(sorted(exclude))})"
+        for f in fams:
+            if f.startswith("gemini-") and f"{f}-{nearest(fams[f], cands[0][1])}" not in exclude:
+                got = nearest(fams[f], cands[0][1])
+                return f"{f}-{got}", f"tier {t}: {f}-{got} (fallback, not {', '.join(sorted(exclude))})"
+        return m, (why + f"; no model other than {', '.join(sorted(exclude))} on this plan") if m else why
     cands = tiers[t]
     # 1) exact pair the plan offers, in fit order
     for f, e in cands:
@@ -88,7 +107,7 @@ if list_only:
         print(f"{t}\t{resolve(t)[0] or '-'}")
     sys.exit(0)
 
-m, why = resolve(tier)
+m, why = resolve(tier, EXCLUDE)
 print(why, file=sys.stderr)
 if not m: sys.exit(2)
 print(m)

@@ -25,11 +25,14 @@ worker's write from Claude's own concurrent write, so they warn instead of rever
 - Worker slots: `AGY_MAX_WORKERS` (default 3) across the machine; runs wait for a slot, dead owners' slots are reclaimed. Rate-limit / quota errors are retried with exponential backoff, but only when the failed attempt changed nothing.
 - `verify.sh --save-baseline` / `--baseline`: checks that already failed on the base commit don't fail a phase (per command, not per test case).
 
-## v1.7: smarter workers, cheaper rounds
-5. **Ledger-driven tier choice.** The ledger exists since v1.6 (`team.sh report`); next: feed it back into tier choice ("simple briefs on this repo fail on flash 60% of the time → start at hydrogen").
-6. **Context pack per brief.** Scout output stored as `.agy/map.md`; every build brief gets the relevant slice (files, conventions, test command) so workers don't re-explore.
-7. **Specialist roles via brief templates**: `test-writer` (writes failing tests from acceptance criteria before the implementer starts), `reviewer` (second-opinion Gemini at a different model reviewing a diff; Claude still makes the call), `docs`. Test-first split: one worker writes tests, another implements against them — the implementer cannot weaken tests it didn't own (`owns` excludes test files).
-8. **Best-of-N for hard phases.** Launch the same brief on 2 models in 2 worktrees, Claude keeps the one that passes verify with the smaller diff.
+## v1.7 (done): smarter workers, cheaper rounds
+- **Ledger for every round** (`delegate.sh` writes `.agy/ledger.jsonl`, sequential or parallel). Verdicts: a fix round implies the previous one failed, `team.sh merge` records a pass, `ledger.sh verdict` records one by hand.
+- **Ledger-driven tier advice.** A tier whose first rounds pass review less than half the time on a repo (≥ 3 tasks) starts round 1 one tier up; `--no-advice` turns it off. `ledger.sh stats` shows pass rates and cost per model.
+- **Context pack.** Scout summaries are saved as `.agy/map-<id>.md`; `team.sh launch` appends scope, owned files, the map excerpt for them, the checks and other phases' files to the brief.
+- **Specialist roles.** `briefs/tests.md` for a tests-first phase (the implementer cannot touch the tests: `owns` + `team.sh check`). `team.sh second-opinion`: read-only review on a different model (`AGY_PICK_EXCLUDE`), of a snapshot that includes uncommitted files; logged as role `reviewer`, outside pass-rate stats.
+- **Best-of-N.** `team.sh race`: same brief on 2+ models or tiers in separate worktrees; the variant passing verify + owns with the smallest diff wins, the rest are removed; `team.sh pick` when none passes.
+
+Still open: advice only moves up, never down (a tier that always passes is not made cheaper); the map excerpt is a keyword match on owned paths, not semantic; a race costs one full round per variant.
 
 ## v2: safety and scale
 9. **Sandboxed workers.** Run agy inside a container or a separate OS user with only the worktree mounted, so a worker cannot touch the main checkout, `~/.ssh`, or `.agy/` at all (today only the hash guard catches it after the fact).

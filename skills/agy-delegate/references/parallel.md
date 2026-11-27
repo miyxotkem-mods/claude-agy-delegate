@@ -29,6 +29,12 @@ bash "SKILL_DIR/scripts/team.sh" validate "<repo>"   # PLAN_OK, or the errors
 ```
 It rejects unknown deps, cycles, and **overlapping `owns` between phases that can run at the same time** (the check is conservative: it may flag globs that real files never both hit; split them more precisely or chain the phases with `depends_on`).
 
+Tests first, when the behavior is well specified: a `tests` phase (template `briefs/tests.md`, owns only test files) and an implementation phase that depends on it and owns only source files. `team.sh check` then stops the implementer from weakening the tests it was given.
+```json
+{ "id": "cart-tests", "tier": "simple",   "depends_on": [],             "owns": ["tests/cart/**"] },
+{ "id": "cart",       "tier": "moderate", "depends_on": ["cart-tests"], "owns": ["src/cart/**"] }
+```
+
 Rules for splitting:
 - A file two phases need goes to one owner, or to the `claude` integrate phase.
 - Shared hot spots (global CSS, `package.json`, lockfiles, routes index, design tokens) belong to integrate unless one phase clearly owns them.
@@ -51,7 +57,8 @@ Rules for splitting:
 bash "SKILL_DIR/scripts/team.sh" next "<repo>"
 ```
 One line per action:
-- `launch <id>` → `team.sh launch "<repo>" <id>` with `run_in_background: true`, all launch lines in the same message. Scout phases run read-only in a throwaway copy; the others get a worktree `<repo>.agy-wt/<id>` on branch `agy/<id>`.
+- `launch <id>` → `team.sh launch "<repo>" <id>` with `run_in_background: true`, all launch lines in the same message. Scout phases run read-only in a throwaway copy, and their report summary is saved as `.agy/map-<id>.md`. The others get a worktree `<repo>.agy-wt/<id>` on branch `agy/<id>`, and a **context pack** appended to their brief (`.agy/brief-<id>.pack.md`): the scope line, the files they own, the lines of the scout's map about those files, the checks you will run, and what other phases own. So the brief itself can stay short. Write `.agy/map.md` yourself to replace the scout's map.
+  Hard or risky phase → `team.sh race "<repo>" <id>` instead: the same brief on two models (or `--models a,b`, `--tiers moderate,complex`) in separate worktrees. It keeps the variant that passes `verify-<id>.cmd` and `owns` with the smallest diff and removes the others; none passes → status failed, variants kept, `team.sh pick "<repo>" <id> <id>--a` to choose one by hand. You still review the winner.
 - `review <id>` → review it now (step 4); don't wait for the others.
 - `claude <id>` → do that phase yourself in `<repo>`, run `verify.sh`, then `team.sh set "<repo>" <id> status=done`.
 - `failed <id>` → read `.agy/run-<id>-<round>.err`; relaunch (`team.sh set "<repo>" <id> status=pending`, then `launch`) or report to the user.
@@ -66,6 +73,7 @@ In the phase's worktree (`worktree` in `team.sh status`):
 1. `verify.sh "<worktree>" --phase <id> --baseline "<repo>/.agy/baseline.txt"`: reads `verify-<id>.cmd` from the main checkout; checks that already failed on the base are `KNOWN_FAIL` and don't count (they are per command, so make sure they did not get worse).
 2. `team.sh check "<repo>" <id>`: exit 9 lists files changed outside `owns`. Either send a fix round, or revert those files if the change belongs to integrate.
 3. The normal review checklist, with `git -C "<worktree>" diff <base>`.
+   Unsure, or a large diff → `team.sh second-opinion "<repo>" <id>`: a read-only Gemini on a different model reviews the diff (including uncommitted files) against the brief; findings land in `.agy/map-review-<id>.md` as `file:line — problem — severity` and a PASS/FAIL line. Treat them as leads to check, not a verdict; you decide.
 4. Not passed → write `<repo>/.agy/fix-<id>-<round>.md` (from `fix-request.md`), then `team.sh fix "<repo>" <id>` in the background (`--tier <higher>` after 2 failed rounds). Max 3 rounds, as in the sequential flow.
 5. Passed → merge (step 5).
 
@@ -84,4 +92,4 @@ Claude does the `claude` phases itself, runs the full `verify.sh`, and for UI wo
 ```bash
 bash "SKILL_DIR/scripts/team.sh" report "<repo>"   # per phase: tier, status, rounds, tokens, seconds, models
 ```
-Put that table in the report to the user.
+Put that table in the report to the user. It counts every round of the phase, race variants and second opinions included. `ledger.sh stats "<repo>"` shows first-round pass rates per tier; `team.sh merge` already recorded a pass for each merged phase.

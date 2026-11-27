@@ -2,10 +2,15 @@
 # Run one agy round and print a compact, parseable summary.
 # Usage: delegate.sh --repo DIR --name NAME --brief FILE --tier scout|trivial|simple|moderate|complex|hard
 #                    [--model ID] [--resume CONVERSATION_ID] [--round N]
-#                    [--timeout 30m] [--edits-only] [--read-only] [--log-dir DIR]
+#                    [--timeout 30m] [--edits-only] [--read-only [--at REV]] [--log-dir DIR] [--no-advice]
+#                    [--role worker|reviewer]   (ledger only: reviewer rounds don't count in tier stats)
 # Model: --model wins; else pick-model.sh picks the most fitting (model, effort) for --tier on this plan.
-# --read-only: scout runs. The worker gets a throwaway worktree of HEAD (git repos), so the real checkout
-#   cannot change; any change it makes, there or in the real repo, is reported (exit 7).
+# --read-only: scout/reviewer runs. The worker gets a throwaway worktree of HEAD (or --at REV), so the real
+#   checkout cannot change; any change it makes, there or in the real repo, is reported (exit 7).
+#   Its report summary is saved as LOG_DIR/map-NAME.md (the scout's map, used by team.sh context packs).
+# Ledger: every round is appended to LOG_DIR/ledger.jsonl (see ledger.py). A round > 1 records that the
+#   previous round failed review. On round 1, a tier that keeps failing review on this repo starts one tier
+#   higher (prints tier=… and a note); --no-advice or --model turns that off.
 # Prints base=<sha> (HEAD before the run). Commits the worker makes on the same branch are undone with
 #   git reset --soft <base>, so everything it did shows in `git diff <base>` / `git status`.
 # Claude's control files (.agy/verify*.cmd, setup.cmd, this brief) are copied before the run and restored
@@ -23,10 +28,10 @@ AGY="${AGY:-agy}"                      # override for tests
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCHEMA="$HERE/../schemas/report.schema.json"
 
-repo="" name="" brief="" tier="" resume="" round=1 tmo="30m" mode=() model="" logdir="" ro=""
+repo="" name="" brief="" tier="" resume="" round=1 tmo="30m" mode=() model="" logdir="" ro="" at="" advice=1 role=worker
 while [ $# -gt 0 ]; do
   case "$1" in
-    --repo|--name|--brief|--tier|--resume|--round|--timeout|--model|--log-dir)
+    --repo|--name|--brief|--tier|--resume|--round|--timeout|--model|--log-dir|--at|--role)
       [ $# -ge 2 ] || { echo "missing value for $1" >&2; exit 1; } ;;
   esac
   case "$1" in
@@ -41,6 +46,9 @@ while [ $# -gt 0 ]; do
     --read-only) ro=1; mode=(--mode accept-edits); shift ;;
     --model) model="$2"; shift 2 ;;
     --log-dir) logdir="$2"; shift 2 ;;
+    --at) at="$2"; shift 2 ;;
+    --role) role="$2"; shift 2 ;;
+    --no-advice) advice=""; shift ;;
     *) echo "unknown arg: $1" >&2; exit 1 ;;
   esac
 done
@@ -56,18 +64,30 @@ case "$name" in *[!A-Za-z0-9._-]*) echo "name must be [A-Za-z0-9._-]" >&2; exit 
 repo="$(cd "$repo" && pwd)"
 brief="$(cd "$(dirname "$brief")" && pwd)/$(basename "$brief")"
 
+[ -n "$at" ] && [ -z "$ro" ] && { echo "--at needs --read-only" >&2; exit 1; }
+
 PY=""
 for p in python3 python; do "$p" -c "" 2>/dev/null && { PY="$p"; break; }; done
 [ -n "$PY" ] || { echo "python is required to parse agy output" >&2; exit 1; }
+
+logdir="${logdir:-$repo/.agy}"
+mkdir -p "$logdir"
+logdir="$(cd "$logdir" && pwd)"
+ledger="$logdir/ledger.jsonl"
+# a fix round means Claude's review failed the previous one
+[ "$round" -gt 1 ] && PYTHONIOENCODING=utf-8 "$PY" "$HERE/ledger.py" verdict "$ledger" "$name" fail --round $((round - 1)) --implied >/dev/null 2>&1
+if [ -n "$tier" ] && [ -n "$advice" ] && [ -z "$model" ] && [ "$round" -eq 1 ]; then
+  t2="$(PYTHONIOENCODING=utf-8 "$PY" "$HERE/ledger.py" advise "$ledger" "$tier" 2>"$logdir/.advice.$$")" && [ -n "$t2" ] && [ "$t2" != "$tier" ] && {
+    echo "advice: $(cat "$logdir/.advice.$$")"; tier="$t2"; }
+  rm -f "$logdir/.advice.$$"
+fi
+[ -n "$tier" ] && echo "tier=$tier"
 
 picked=""
 pick() { model="$(AGY="$AGY" bash "$HERE/pick-model.sh" --tier "$tier")" || { echo "AGY_FAILED no model"; exit 2; }; picked=1; }
 [ -z "$model" ] && pick
 echo "model=$model"
 
-logdir="${logdir:-$repo/.agy}"
-mkdir -p "$logdir"
-logdir="$(cd "$logdir" && pwd)"
 out="$logdir/run-$name-$round.json"
 err="$logdir/run-$name-$round.err"
 
@@ -101,9 +121,10 @@ tree0="$(tree_state "$repo")"
 
 # --read-only: the worker gets a throwaway detached worktree of HEAD, so it cannot change the real checkout.
 workdir="$repo"
+ro_rev="${at:-$base}"
 if [ -n "$ro" ] && [ -n "$base" ]; then
   rwt="$snap/ro-worktree"
-  if git -C "$repo" worktree add -q --detach "$rwt" "$base" >/dev/null 2>&1; then
+  if git -C "$repo" worktree add -q --detach "$rwt" "$ro_rev" >/dev/null 2>&1; then
     workdir="$rwt"
     [ -n "$(git -C "$repo" status --porcelain --untracked-files=no 2>/dev/null)" ] &&
       echo "note: read-only run sees HEAD; uncommitted changes in $repo are not in its copy" >&2
@@ -225,7 +246,7 @@ if [ -n "$ro" ] && [ -n "$is_git" ]; then
   [ "$tree0" != "$(tree_state "$repo")" ] && changed="$repo"
   [ -n "$base" ] && [ "$(git -C "$repo" rev-parse -q --verify HEAD)" != "$base" ] && changed="$repo"
   [ -n "$rwt" ] && { [ -n "$(git -C "$rwt" status --porcelain --untracked-files=all 2>/dev/null)" ] ||
-                     [ "$(git -C "$rwt" rev-parse HEAD 2>/dev/null)" != "$base" ]; } && changed="${changed:-$rwt}"
+                     [ "$(git -C "$rwt" rev-parse HEAD 2>/dev/null)" != "$(git -C "$repo" rev-parse "$ro_rev^{commit}" 2>/dev/null)" ]; } && changed="${changed:-$rwt}"
   if [ -n "$changed" ]; then
     echo "READ_ONLY_VIOLATION: the run changed files in $changed:"
     git -C "$changed" status --porcelain -- . ':!.agy' | head -20 | sed 's/^/    /'
@@ -235,10 +256,20 @@ if [ -n "$ro" ] && [ -n "$is_git" ]; then
 fi
 
 # Windows consoles default to cp1252; reports often contain non-ASCII (e.g. Vietnamese)
-PYTHONIOENCODING=utf-8 "$PY" - "$out" "$rc" "$err" "$SCHEMA" "$guard" "$rwt" "$repo" <<'EOF'
-import json, sys
+PYTHONIOENCODING=utf-8 "$PY" - "$out" "$rc" "$err" "$SCHEMA" "$guard" "$rwt" "$repo" \
+  "$HERE" "$ledger" "$name" "$round" "$tier" "$model" "$ro" "$logdir" "$role" <<'EOF'
+import json, os, sys
 out, rc, err, schema_path, guard = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], int(sys.argv[5])
-rwt, repo = sys.argv[6], sys.argv[7]
+rwt, repo, here, ledger_path, name, rnd, tier, model, ro, logdir, role = sys.argv[6:17]
+sys.path.insert(0, here)
+import ledger
+row = dict(type="round", name=name, round=int(rnd), tier=tier, model=model, role=role, seconds=0, tokens=0, report_status=None)
+def done(code):
+    try:
+        ledger.append(ledger_path, dict(row, exit=code))
+    except OSError as e:
+        print(f"note: ledger not written: {e}", file=sys.stderr)
+    sys.exit(code)
 def tail(path):
     try: return open(path, encoding="utf-8", errors="replace").read()[-1500:]
     except OSError: return ""
@@ -247,16 +278,18 @@ try:
     if not isinstance(d, dict): raise ValueError("not an object")
 except Exception:
     print(f"AGY_FAILED exit={rc} output_not_json\n{tail(err)}")
-    sys.exit(2)
+    done(2)
 s = d.get("structured_output")
 u = d.get("usage") or {}
 secs = d.get("duration_seconds") or 0
 print(f"conversation_id={d.get('conversation_id') or ''}")
+if isinstance(secs, (int, float)): row["seconds"] = round(secs)
+if isinstance(u, dict) and isinstance(u.get("total_tokens"), int): row["tokens"] = u["total_tokens"]
 print(f"agy_status={d.get('status') or ''} turns={d.get('num_turns') or ''} seconds={round(secs) if isinstance(secs, (int, float)) else ''} tokens={u.get('total_tokens', '') if isinstance(u, dict) else ''}")
 if rc != 0 or d.get("status") != "SUCCESS":
     print(f"AGY_FAILED exit={rc}")
     print(str(d.get("response") or "")[-1500:] or tail(err))
-    sys.exit(2)
+    done(2)
 
 # minimal validation against report.schema.json: required keys, types, enums
 schema = json.load(open(schema_path, encoding="utf-8"))
@@ -277,9 +310,13 @@ bad = problems(s, schema) if s is not None else ["structured_output missing"]
 if bad:
     print("NO_STRUCTURED_REPORT " + "; ".join(bad[:5]))
     print(str(d.get("response") or "")[-1500:])
-    sys.exit(3)
+    done(3)
 rep = json.dumps(s, ensure_ascii=False)
 if rwt: rep = rep.replace(json.dumps(rwt)[1:-1], json.dumps(repo)[1:-1])  # paths in the throwaway copy -> real repo
 print("report=" + rep)
-sys.exit(guard)
+row["report_status"] = s.get("status")
+if ro and s.get("summary"):  # scout map / reviewer findings, for team.sh context packs
+    with open(os.path.join(logdir, f"map-{name}.md"), "w", encoding="utf-8") as f:
+        f.write(json.loads(rep)["summary"].rstrip() + "\n")
+done(guard)
 EOF

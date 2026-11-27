@@ -26,7 +26,7 @@ Rate the brief with `SKILL_DIR/references/tier-guide.md`: `scout | trivial | sim
 
 ## Step 3 — Checkpoint and delegate
 1. Clean `git status`, or `git stash` / WIP commit, so the diff is separable (stashed → `git stash pop` after the report). Ensure `.agy/` is in `.gitignore`.
-2. Copy the matching template from `SKILL_DIR/references/briefs/` (`feature`, `bugfix`, `refactor`, `ui`), fill it in, save as `<repo>/.agy/brief-<name>.md`.
+2. Copy the matching template from `SKILL_DIR/references/briefs/` (`feature`, `bugfix`, `refactor`, `ui`, `tests` for a tests-first worker), fill it in, save as `<repo>/.agy/brief-<name>.md`.
    Need a skill only Claude has → add `Read and follow: <absolute path>/SKILL.md` to the brief.
 3. Run (use `run_in_background: true`; you are notified when it finishes):
    ```bash
@@ -61,6 +61,7 @@ bash "SKILL_DIR/scripts/delegate.sh" --repo "<repo>" --name <name> --round <n+1>
   --resume <conversation_id> --brief "<repo>/.agy/fix-<name>-<n>.md" --tier <tier>
 ```
 Failed 2 rounds → one tier up. Still failing after 3 → stop, keep the diff, tell the user what is wrong and propose: Claude fixes it / higher tier / different approach.
+A fix round already records in `.agy/ledger.jsonl` that the previous round failed review. When a brief passes, record it: `bash SKILL_DIR/scripts/ledger.sh verdict "<repo>" <name> pass`. From this history `delegate.sh` starts round 1 one tier higher for tiers that keep failing review on this repo (it prints `advice:` and `tier=`; `--no-advice` turns it off). `ledger.sh stats "<repo>"` shows pass rates and cost.
 
 ## Step 6 — Report to the user
 - PASSED / NOT PASSED; tier → model; rounds; tokens from the `agy_status` lines (per phase in parallel mode).

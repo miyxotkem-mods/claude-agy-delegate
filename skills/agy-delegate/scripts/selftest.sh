@@ -2,7 +2,7 @@
 # Self-check for delegate.sh and verify.sh with a stub agy. Run: bash scripts/selftest.sh
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
-T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+T="$(mktemp -d)"; trap "[ -n \"${KEEP_T:-}\" ] || rm -rf \"$T\"" EXIT; [ -n "${KEEP_T:-}" ] && echo "kept: $T"
 fails=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1 (want $2, got $3)"; fails=$((fails+1)); fi; }
 
@@ -244,17 +244,26 @@ check "parallel cache refresh: all picks ok, cache intact, no temp files (3 runs
 # ================= v1.6: slots, quota backoff, baseline, team.sh =================
 cat > "$T/agy5" <<'EOF5'
 #!/usr/bin/env bash
-if [ "$1" = models ]; then printf 'gemini-4-hydrogen-low\tH\n'; exit 0; fi
+if [ "$1" = models ]; then printf 'gemini-4-hydrogen-low\tH\ngemini-4-neon-low\tN\n'; exit 0; fi
+m=""; prompt=""; a=("$@"); for i in "${!a[@]}"; do case "${a[$i]}" in --model) m="${a[$((i+1))]}";; -p) prompt="${a[$((i+1))]}";; esac; done
+[ -n "${PROMPTS:-}" ] && { mkdir -p "$PROMPTS"; printf '%s\n' "$prompt" > "$PROMPTS/$(basename "$PWD")"; }
 OK='"status":"done","files_changed":[],"commands_run":[],"out_of_scope_edits":[],"unsure":[],"summary":"s"'
 ok() { echo "{\"conversation_id\":\"cv-$(basename "$PWD")\",\"status\":\"SUCCESS\",\"usage\":{\"total_tokens\":10},\"duration_seconds\":3,\"structured_output\":{$OK}}"; }
+okmap() { echo "{\"conversation_id\":\"cv-ro\",\"status\":\"SUCCESS\",\"structured_output\":{\"status\":\"done\",\"files_changed\":[],\"commands_run\":[],\"out_of_scope_edits\":[],\"unsure\":[],\"summary\":\"$1\"}}"; }
 case "$STUB" in
   sleep)  sleep 1; ok ;;
   quota)  n=$(cat "$CNT" 2>/dev/null || echo 0); echo $((n+1)) > "$CNT"
           if [ "$n" -lt "${QFAIL:-2}" ]; then echo "Error 429: Too Many Requests" >&2; exit 1; fi; ok ;;
   quotaedit) echo z >> f.txt; echo "RESOURCE_EXHAUSTED: quota" >&2; exit 1 ;;
   team)   case "$(basename "$PWD")" in
+            ro-worktree) if [ -f src/a/x.txt ] && grep -q a2 src/a/x.txt; then okmap "FAIL src/a/x.txt:2 saw $(tail -1 src/a/x.txt)"
+                         else okmap "Stack: plain files\\nsrc/a/x.txt: the A module\\nsrc/b/y.txt: the B module\\nunrelated line"; fi; exit 0 ;;
             pa) echo a2 >> src/a/x.txt ;;
             pb) if [ -n "$FIXED" ]; then git checkout -q shared.txt; else echo b2 >> src/b/y.txt; echo s >> shared.txt; fi ;;
+          esac; ok ;;
+  race)   case "$m" in
+            gemini-4-hydrogen-low) mkdir -p src/c; seq 1 10 > src/c/big.txt; [ -n "$NOPASS" ] || touch src/c/ok ;;
+            gemini-4-neon-low)     mkdir -p src/c; echo 1 > src/c/small.txt; [ -n "$NOPASS" ] || touch src/c/ok ;;
           esac; ok ;;
   *) ok ;;
 esac
@@ -303,7 +312,8 @@ cat > "$P/.agy/plan.json" <<'EOF6'
   {"id": "pb",    "tier": "simple", "depends_on": ["scout"],      "owns": ["src/b"],     "status": "pending"},
   {"id": "integ", "tier": "claude", "depends_on": ["pa", "pb"],   "owns": ["shared.txt"],"status": "pending"}]}
 EOF6
-export AGY="$T/agy5" STUB=team AGY_QUOTA_WAIT=0
+export AGY="$T/agy5" STUB=team AGY_QUOTA_WAIT=0 PROMPTS="$T/prompts"
+echo 'test -f src/a/x.txt' > "$P/.agy/verify-pa.cmd"
 check "team: plan validates"            "PLAN_OK" "$(bash "$TM" validate "$P")"
 cp "$P/.agy/plan.json" "$T/plan.ok"
 sed 's#"src/b"#"src/a/sub"#' "$T/plan.ok" > "$P/.agy/plan.json"
@@ -322,6 +332,25 @@ check "team: next lists both phases"    "launch pa|launch pb" "$(bash "$TM" next
 bash "$TM" launch "$P" pa >/dev/null 2>&1 & bash "$TM" launch "$P" pb >/dev/null 2>&1 & wait
 check "team: both phases in review"     "review review" "$(python3 -c 'import json,sys;d={p["id"]:p for p in json.load(open(sys.argv[1]))["phases"]};print(d["pa"]["status"],d["pb"]["status"])' "$P/.agy/plan.json")"
 check "team: pa stays in its owns"      0 "$(bash "$TM" check "$P" pa >/dev/null; echo $?)"
+# v1.7 context pack: scout map saved, pack built for pa and sent to agy
+check "pack: scout map saved"           1 "$(grep -c 'the A module' "$P/.agy/map-scout.md")"
+PK="$P/.agy/brief-pa.pack.md"
+check "pack: scope line"                1 "$(grep -c 'Only edit files matching: src/a/\*\*' "$PK")"
+check "pack: owned file listed"         1 "$(grep -c '^- src/a/x.txt$' "$PK")"
+check "pack: map excerpt"               1 "$(grep -c 'src/a/x.txt: the A module' "$PK")"
+check "pack: checks listed"             1 "$(grep -c 'test -f src/a/x.txt' "$PK")"
+check "pack: other owners listed"       "1 1" "$(grep -c '^- src/b  (pb)$' "$PK") $(grep -c '^- shared.txt  (integ)$' "$PK")"
+check "pack: agy got the pack"          1 "$(grep -c 'Context pack' "$PROMPTS/pa")"
+# v1.7 second opinion: read-only, sees uncommitted changes, other model, worktree untouched
+WPA="$(python3 -c 'import json,sys;print([p for p in json.load(open(sys.argv[1]))["phases"] if p["id"]=="pa"][0]["worktree"])' "$P/.agy/plan.json")"
+st0="$(git -C "$WPA" status --porcelain)"
+check "review: second opinion exit 0"   0 "$(bash "$TM" second-opinion "$P" pa > "$T/so.txt" 2>&1; echo $?)"
+check "review: saw the uncommitted edit" 1 "$(grep -c 'saw a2' "$P/.agy/map-review-pa.md")"
+check "review: brief carried the diff"  1 "$(grep -c '^+a2$' "$P/.agy/review-pa-1.md")"
+check "review: used a different model"  1 "$(grep -c '^model=gemini-4-neon-low$' "$T/so.txt")"
+check "review: worktree untouched"      "$st0" "$(git -C "$WPA" status --porcelain)"
+check "review: logged as reviewer"      1 "$(grep -c '"name": "review-pa", "round": 1, "tier": "simple", "model": "gemini-4-neon-low", "role": "reviewer"' "$P/.agy/ledger.jsonl")"
+check "review: phase still in review"   "review" "$(python3 -c 'import json,sys;print([p for p in json.load(open(sys.argv[1]))["phases"] if p["id"]=="pa"][0]["status"])' "$P/.agy/plan.json")"
 check "team: pb edited shared.txt -> 9" 9 "$(bash "$TM" check "$P" pb >/dev/null; echo $?)"
 check "team: merge refuses pb -> 9"     9 "$(bash "$TM" merge "$P" pb >/dev/null 2>&1; echo $?)"
 check "team: fix needs the fix request" 1 "$(bash "$TM" fix "$P" pb >/dev/null 2>&1; echo $?)"
@@ -331,6 +360,8 @@ check "team: fix used --resume, round 2" "2 cv-pb" "$(python3 -c 'import json,sy
 check "team: pb back inside its owns"   0 "$(bash "$TM" check "$P" pb >/dev/null; echo $?)"
 check "team: merge pa"                  0 "$(bash "$TM" merge "$P" pa >/dev/null 2>&1; echo $?)"
 check "team: merge pb"                  0 "$(bash "$TM" merge "$P" pb >/dev/null 2>&1; echo $?)"
+check "ledger: merge recorded pass"     1 "$(grep -c '"type": "verdict", "name": "pa", "round": 1, "verdict": "pass"' "$P/.agy/ledger.jsonl")"
+check "ledger: fix implied round-1 fail" 1 "$(grep -c '"name": "pb", "round": 1, "verdict": "fail", "implied": true' "$P/.agy/ledger.jsonl")"
 check "team: both changes on main"      "a2 b2" "$(tail -1 "$P/src/a/x.txt") $(tail -1 "$P/src/b/y.txt")"
 check "team: worktrees removed"         1 "$(git -C "$P" worktree list | wc -l | tr -d ' ')"
 check "team: next is Claude's phase"    "claude integ" "$(bash "$TM" next "$P")"
@@ -341,6 +372,48 @@ check "team: bad status rejected"       1 "$(bash "$TM" set "$P" pa status=bogus
 # 12 concurrent writers: the lock keeps every update
 for i in 1 2 3 4 5 6 7 8 9 10 11 12; do bash "$TM" set "$P" integ "k$i=$i" >/dev/null & done; wait
 check "team: concurrent set keeps all"  12 "$(python3 -c 'import json,sys;p=[p for p in json.load(open(sys.argv[1]))["phases"] if p["id"]=="integ"][0];print(sum(1 for k in p if k.startswith("k")))' "$P/.agy/plan.json")"
-unset AGY STUB AGY_QUOTA_WAIT
+unset AGY STUB AGY_QUOTA_WAIT PROMPTS
+
+# ================= v1.7: race, ledger-driven tier advice =================
+export AGY="$T/agy5" AGY_QUOTA_WAIT=0
+RP="$T/race"; mkdir -p "$RP/src/c" && git -C "$RP" init -q -b main && git -C "$RP" config user.email t@t && git -C "$RP" config user.name t
+echo c > "$RP/src/c/c.txt"; echo .agy/ > "$RP/.gitignore"; git -C "$RP" add -A && git -C "$RP" commit -qm init
+mkdir -p "$RP/.agy"; echo "build c" > "$RP/.agy/brief-rc.md"; echo 'test -f src/c/ok' > "$RP/.agy/verify-rc.cmd"
+echo '{"integration_branch":"main","phases":[{"id":"rc","tier":"simple","depends_on":[],"owns":["src/c/**"]}]}' > "$RP/.agy/plan.json"
+cp "$RP/.agy/plan.json" "$T/race-plan.json"
+check "race: runs and picks a winner"   0 "$(STUB=race bash "$TM" race "$RP" rc > "$T/race.txt" 2>&1; echo $?)"
+rf() { python3 -c 'import json,sys;p=json.load(open(sys.argv[1]))["phases"][0];print(p.get(sys.argv[2]))' "$RP/.agy/plan.json" "$1"; }
+check "race: smaller passing diff wins" "rc--b gemini-4-neon-low review" "$(rf wt_name) $(rf model) $(rf status)"
+check "race: loser worktree removed"    "2" "$(git -C "$RP" worktree list | wc -l | tr -d ' ')"
+check "race: table printed"             2 "$(grep -Ec '^rc--[ab]	gemini' "$T/race.txt")"
+check "race: winner merges"             0 "$(bash "$TM" merge "$RP" rc >/dev/null 2>&1; echo $?)"
+check "race: winner's change on main"   "yes no" "$([ -f "$RP/src/c/small.txt" ] && echo yes || echo no) $([ -f "$RP/src/c/big.txt" ] && echo yes || echo no)"
+check "race: verdict on winner's name"  1 "$(grep -c '"name": "rc--b", "round": 1, "verdict": "pass"' "$RP/.agy/ledger.jsonl")"
+check "race: report adds both variants" "rc 2" "$(bash "$TM" report "$RP" | awk -F'\t' '$1=="rc"{print $1, $4}')"
+git -C "$RP" reset -q --hard HEAD~1; cp "$T/race-plan.json" "$RP/.agy/plan.json"
+check "race: none passes -> 1"          1 "$(STUB=race NOPASS=1 bash "$TM" race "$RP" rc >/dev/null 2>&1; echo $?)"
+check "race: failed, variants kept"     "failed 3" "$(rf status) $(git -C "$RP" worktree list | wc -l | tr -d ' ')"
+check "race: pick by hand"              "review rc--a" "$(bash "$TM" pick "$RP" rc rc--a >/dev/null 2>&1; echo "$(rf status) $(rf wt_name)")"
+check "race: pick removed the other"    2 "$(git -C "$RP" worktree list | wc -l | tr -d ' ')"
+bash "$HERE/worktree.sh" remove "$RP" rc--a --force >/dev/null
+
+# ledger advice: simple keeps failing review on this repo -> round 1 starts at moderate
+LR="$T/adv"; mkdir -p "$LR"; echo "x" > "$T/b.md"; LG="$LR/.agy/ledger.jsonl"
+lg() { python3 "$HERE/ledger.py" "$@"; }
+for n in t1 t2 t3; do lg log "$LG" type=round name=$n round=1 tier=simple; lg log "$LG" type=round name=$n round=2 tier=simple; done
+lg verdict "$LG" t1 fail --round 1 --implied >/dev/null; lg verdict "$LG" t2 fail --round 1 --implied >/dev/null
+check "advice: 2 known tasks -> no change"   simple "$(lg advise "$LG" simple 2>/dev/null)"
+lg verdict "$LG" t3 fail --round 1 --implied >/dev/null
+check "advice: 0/3 first-round passes -> up" moderate "$(lg advise "$LG" simple 2>/dev/null)"
+check "advice: delegate applies it"          "1 1" "$(STUB=ok bash "$HERE/delegate.sh" --repo "$LR" --name t4 --brief "$T/b.md" --tier simple > "$T/adv.txt" 2>&1; grep -c '^tier=moderate$' "$T/adv.txt") $(grep -c '^advice: simple: 0/3' "$T/adv.txt")"
+check "advice: --no-advice keeps the tier"   1 "$(STUB=ok bash "$HERE/delegate.sh" --repo "$LR" --name t5 --brief "$T/b.md" --tier simple --no-advice 2>&1 | grep -c '^tier=simple$')"
+check "advice: never on a fix round"         1 "$(STUB=ok bash "$HERE/delegate.sh" --repo "$LR" --name t5 --round 2 --resume x --brief "$T/b.md" --tier simple 2>&1 | grep -c '^tier=simple$')"
+lg verdict "$LG" t1 pass --round 1 >/dev/null; lg verdict "$LG" t2 pass --round 1 >/dev/null
+check "advice: explicit pass beats implied fail" simple "$(lg advise "$LG" simple 2>/dev/null)"
+check "ledger: delegate logged its rounds"   3 "$(grep -c '"type": "round", "name": "t[45]"' "$LG")"
+check "ledger: fix round implied a fail"     1 "$(grep -c '"name": "t5", "round": 1, "verdict": "fail", "implied": true' "$LG")"
+check "ledger.sh verdict defaults to latest" "VERDICT t5 round 2: pass" "$(bash "$HERE/ledger.sh" verdict "$LR" t5 pass)"
+check "ledger.sh stats"                      1 "$(bash "$HERE/ledger.sh" stats "$LR" | grep -c '^simple	')"
+unset AGY AGY_QUOTA_WAIT
 
 [ $fails -eq 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }
