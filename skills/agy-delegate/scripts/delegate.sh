@@ -39,9 +39,9 @@ PY=""
 for p in python3 python; do "$p" -c "" 2>/dev/null && { PY="$p"; break; }; done
 [ -n "$PY" ] || { echo "python is required to parse agy output" >&2; exit 1; }
 
-if [ -z "$model" ]; then
-  model="$(AGY="$AGY" bash "$HERE/pick-model.sh" --tier "$tier")" || { echo "AGY_FAILED no model"; exit 2; }
-fi
+picked=""
+pick() { model="$(AGY="$AGY" bash "$HERE/pick-model.sh" --tier "$tier")" || { echo "AGY_FAILED no model"; exit 2; }; picked=1; }
+[ -z "$model" ] && pick
 echo "model=$model"
 
 logdir="${logdir:-$repo/.agy}"
@@ -49,13 +49,25 @@ mkdir -p "$logdir"
 out="$logdir/run-$name-$round.json"
 err="$logdir/run-$name-$round.err"
 
-# shortcut: brief goes in argv, Windows caps a command line at ~32k chars; switch to --input-format stream-json if briefs grow that big
-args=(-p "$(cat "$brief")" --model "$model" --output-format json
-      --json-schema "$SCHEMA" --print-timeout "$tmo" --add-dir "$repo" "${mode[@]}")
-[ -n "$resume" ] && args=(-r "$resume" "${args[@]}")
+run_agy() {
+  # shortcut: brief goes in argv, Windows caps a command line at ~32k chars; switch to --input-format stream-json if briefs grow that big
+  args=(-p "$(cat "$brief")" --model "$model" --output-format json
+        --json-schema "$SCHEMA" --print-timeout "$tmo" --add-dir "$repo" "${mode[@]}")
+  [ -n "$resume" ] && args=(-r "$resume" "${args[@]}")
+  (cd "$repo" && "$AGY" "${args[@]}") > "$out" 2> "$err"
+  rc=$?
+}
+run_agy
 
-(cd "$repo" && "$AGY" "${args[@]}") > "$out" 2> "$err"
-rc=$?
+# The plan dropped a model since `agy models` was cached (e.g. a retired family):
+# clear the cache, re-pick and retry once. Only for auto-picked models; agy fails this before any work.
+if [ $rc -ne 0 ] && [ -n "$picked" ] && grep -q "not recognized as a known model" "$err" 2>/dev/null; then
+  echo "note: $model is no longer on this plan, refreshing the model list" >&2
+  rm -f "${AGY_DELEGATE_CACHE:-$HOME/.cache/agy-delegate}/models.txt"
+  pick
+  echo "model=$model"
+  run_agy
+fi
 
 # Windows consoles default to cp1252; reports often contain non-ASCII (e.g. Vietnamese)
 PYTHONIOENCODING=utf-8 "$PY" - "$out" "$rc" "$err" <<'EOF'

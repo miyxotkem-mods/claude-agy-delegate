@@ -47,7 +47,7 @@ Claude rates each brief by difficulty (`scout`, `trivial`, `simple`, `moderate`,
 | complex | hydrogen-high → carbon-high → neon-xhigh |
 | hard | hydrogen-xhigh → carbon-xhigh → hydrogen-high |
 
-If a family exists on the plan but lacks that effort, the nearest effort is used. Failing 2 rounds moves the brief one tier up. You can retune any tier in `~/.agy-delegate.json` (`{"tiers": {"simple": [["gemini-4-neon", "medium"]]}}`). To see what each tier resolves to on your plan, run `bash skills/agy-delegate/scripts/pick-model.sh --list`.
+If a family exists on the plan but lacks that effort, the nearest effort is used. When a model is retired (e.g. 3.8 Flash), its pairs are skipped and the next pair in each tier takes over; if agy rejects a model that was still in the cached list, `delegate.sh` refreshes the list and retries once. Failing 2 rounds moves the brief one tier up. You can retune any tier in `~/.agy-delegate.json` (`{"tiers": {"simple": [["gemini-4-neon", "medium"]]}}`). To see what each tier resolves to on your plan, run `bash skills/agy-delegate/scripts/pick-model.sh --list`.
 
 The default order assumes hydrogen > carbon > neon > 3.8-flash.
 

@@ -90,4 +90,27 @@ check "worktree uses verify-PHASE.cmd"   0 "$(bash "$HERE/verify.sh" "$WE" --pha
 bash "$W" remove "$G" pe --force >/dev/null
 cd "$HERE"
 
+# delegate.sh: model retired while the model list was cached -> refresh and retry once
+cat > "$T/agy2" <<'EOF2'
+#!/usr/bin/env bash
+if [ "$1" = models ]; then
+  [ -f "$RETIRED" ] || printf 'gemini-3.8-flash-medium\tF\n'
+  printf 'gemini-4-hydrogen-low\tH\n'; exit 0
+fi
+m=""; while [ $# -gt 0 ]; do [ "$1" = --model ] && m="$2"; shift; done
+if [ -f "$RETIRED" ] && [ "${m#gemini-3.8-flash}" != "$m" ] || [ "$m" = gemini-9-fake-low ]; then
+  echo "error: invalid model selection: model $m is not recognized as a known model" >&2
+  echo '{"conversation_id":"","status":"ERROR","response":""}'; exit 1
+fi
+echo '{"conversation_id":"c2","status":"SUCCESS","response":"r","structured_output":{"status":"done","files_changed":[],"commands_run":[],"out_of_scope_edits":[],"unsure":[],"summary":"s"}}'
+EOF2
+chmod +x "$T/agy2"; rm -rf "$T/cache"; export RETIRED="$T/retired"
+AGY="$T/agy2" bash "$HERE/pick-model.sh" --tier trivial >/dev/null 2>&1   # caches a list that still has flash
+touch "$RETIRED"
+d2() { AGY="$T/agy2" bash "$HERE/delegate.sh" --repo "$T/repo" --name r --brief "$T/brief.md" "$@" > "$T/out2.txt" 2>&1; echo $?; }
+check "retired model: retry succeeds"     0 "$(d2 --tier trivial)"
+check "retired model: switched model"     "model=gemini-3.8-flash-medium|model=gemini-4-hydrogen-low" "$(grep '^model=' "$T/out2.txt" | paste -sd'|')"
+check "forced unknown model: no retry"    2 "$(d2 --model gemini-9-fake-low)"
+check "forced unknown model: one attempt" 1 "$(grep -c '^model=' "$T/out2.txt")"
+
 [ $fails -eq 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }
