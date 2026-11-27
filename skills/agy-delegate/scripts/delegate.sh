@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Run one agy round and print a compact, parseable summary.
 # Usage: delegate.sh --repo DIR --name NAME --brief FILE --effort low|medium|high|xhigh
-#                    [--resume CONVERSATION_ID] [--round N] [--timeout 30m] [--edits-only]
+#                    [--role build|scout] [--model ID] [--resume CONVERSATION_ID] [--round N]
+#                    [--timeout 30m] [--edits-only] [--log-dir DIR]
+# Model: --model wins; else pick-model.sh picks the best family this account has for --role.
 # Exit: 0 ok · 1 usage · 2 agy failed/timed out · 3 no valid structured report
 set -uo pipefail
 
@@ -9,7 +11,7 @@ AGY="${AGY:-agy}"                      # override for tests
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCHEMA="$HERE/../schemas/report.schema.json"
 
-repo="" name="" brief="" effort="" resume="" round=1 tmo="30m" mode=()
+repo="" name="" brief="" effort="" resume="" round=1 tmo="30m" mode=() role="build" model="" logdir=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) repo="$2"; shift 2 ;;
@@ -20,6 +22,9 @@ while [ $# -gt 0 ]; do
     --round) round="$2"; shift 2 ;;
     --timeout) tmo="$2"; shift 2 ;;
     --edits-only) mode=(--mode accept-edits); shift ;;
+    --role) role="$2"; shift 2 ;;
+    --model) model="$2"; shift 2 ;;
+    --log-dir) logdir="$2"; shift 2 ;;
     *) echo "unknown arg: $1" >&2; exit 1 ;;
   esac
 done
@@ -35,12 +40,18 @@ PY=""
 for p in python3 python; do "$p" -c "" 2>/dev/null && { PY="$p"; break; }; done
 [ -n "$PY" ] || { echo "python is required to parse agy output" >&2; exit 1; }
 
-mkdir -p "$repo/.agy"
-out="$repo/.agy/run-$name-$round.json"
-err="$repo/.agy/run-$name-$round.err"
+if [ -z "$model" ]; then
+  model="$(AGY="$AGY" bash "$HERE/pick-model.sh" --role "$role" --effort "$effort")" || { echo "AGY_FAILED no model"; exit 2; }
+fi
+echo "model=$model"
+
+logdir="${logdir:-$repo/.agy}"
+mkdir -p "$logdir"
+out="$logdir/run-$name-$round.json"
+err="$logdir/run-$name-$round.err"
 
 # shortcut: brief goes in argv, Windows caps a command line at ~32k chars; switch to --input-format stream-json if briefs grow that big
-args=(-p "$(cat "$brief")" --model "gemini-4-hydrogen-$effort" --output-format json
+args=(-p "$(cat "$brief")" --model "$model" --output-format json
       --json-schema "$SCHEMA" --print-timeout "$tmo" --add-dir "$repo" "${mode[@]}")
 [ -n "$resume" ] && args=(-r "$resume" "${args[@]}")
 

@@ -1,0 +1,5 @@
+{
+  "_comment": "Model families in preference order per role. First family the account has wins. Override in ~/.agy-delegate.json (same shape) or AGY_DELEGATE_BUILD / AGY_DELEGATE_SCOUT (comma lists).",
+  "build": ["gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-neon", "gemini-3.8-pro", "gemini-3.8-flash"],
+  "scout": ["gemini-3.8-flash", "gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"]
+}

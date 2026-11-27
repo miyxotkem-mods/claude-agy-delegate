@@ -20,8 +20,9 @@ Exception: a leftover bug after the last round (≤ 5 lines) Claude fixes itself
 - Large task → split into small independent briefs, run them one after another.
 - UI task → settle the design direction with `impeccable` first.
 
-## Step 2 — Effort
-Pick from `SKILL_DIR/references/effort-guide.md`. Default when torn: the lower level.
+## Step 2 — Effort and model
+Pick the effort from `SKILL_DIR/references/effort-guide.md` (when torn: the lower level).
+The model is picked for you: `delegate.sh` runs `pick-model.sh`, which reads `agy models` (cached 1h) and takes the first family in `SKILL_DIR/config/models.json` that this account has (Hydrogen, Carbon, Neon, … depending on the user's plan), at the nearest available effort. `--role scout` prefers cheap fast models, `--role build` (default) the strongest. Users override the order in `~/.agy-delegate.json`; `--model <id>` forces one. `pick-model.sh --list` shows what the account has.
 
 ## Step 3 — Checkpoint and delegate
 1. Clean `git status`, or `git stash` / WIP commit, so the diff is separable. Ensure `.agy/` is in `.gitignore`.
@@ -32,9 +33,13 @@ Pick from `SKILL_DIR/references/effort-guide.md`. Default when torn: the lower l
    bash "SKILL_DIR/scripts/delegate.sh" --repo "<repo>" --name <name> \
      --brief "<repo>/.agy/brief-<name>.md" --effort <low|medium|high|xhigh>
    ```
-   Prints `conversation_id=…`, `agy_status=…`, and `report={json}` (status, files_changed, commands_run, out_of_scope_edits, unsure, summary).
+   Prints `model=…`, `conversation_id=…`, `agy_status=…`, and `report={json}` (status, files_changed, commands_run, out_of_scope_edits, unsure, summary).
    Exit 2 = agy failed or timed out, 3 = no structured report: read `.agy/run-<name>-<n>.err`/`.json`, retry once, then report to the user.
    Add `--edits-only` when Gemini must not run commands.
+   Unfamiliar codebase → first a read-only scout run: `--role scout --effort low --edits-only` with `SKILL_DIR/references/briefs/scout.md`, then write the build brief from its map.
+
+## Parallel mode (big tasks with independent phases)
+Several workers at once, each in its own git worktree, Claude reviews each phase as soon as it finishes and merges them one by one. Follow `SKILL_DIR/references/parallel.md` (plan.json, file ownership, `scripts/worktree.sh add|commit|merge|remove`). Use it only when ≥ 2 phases can truly run at the same time without touching the same files.
 
 ## Step 4 — Review (never trust the report alone)
 ```bash
@@ -52,7 +57,7 @@ bash "SKILL_DIR/scripts/delegate.sh" --repo "<repo>" --name <name> --round <n+1>
 Failed 2 rounds → raise effort one level. Still failing after 3 → stop, keep the diff, tell the user what is wrong and propose: Claude fixes it / higher effort / different approach.
 
 ## Step 6 — Report to the user
-- PASSED / NOT PASSED; effort; rounds; tokens from the `agy_status` lines.
+- PASSED / NOT PASSED; model; effort; rounds; tokens from the `agy_status` lines (per phase in parallel mode).
 - Changes: file + one line each.
 - Evidence: `verify.sh` output.
 - What Claude fixed itself; remaining risks.

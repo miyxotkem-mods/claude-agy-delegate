@@ -9,6 +9,8 @@ check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1 (want $2, 
 # stub agy: behavior picked by STUB env var
 cat > "$T/agy" <<'EOF'
 #!/usr/bin/env bash
+if [ "$1" = models ]; then printf '%b' "${MODELS:-gemini-4-hydrogen-low	Gemini 4 Hydrogen (Low)
+}"; exit 0; fi
 case "$STUB" in
   ok)   echo '{"conversation_id":"c1","status":"SUCCESS","response":"r","num_turns":1,"duration_seconds":2,"usage":{"total_tokens":9},"structured_output":{"status":"done","files_changed":["a.py"],"commands_run":[],"out_of_scope_edits":[],"unsure":[],"summary":"Đà Nẵng đ"}}' ;;
   nostruct) echo '{"conversation_id":"c1","status":"SUCCESS","response":"plain text"}' ;;
@@ -17,6 +19,7 @@ esac
 EOF
 chmod +x "$T/agy"
 mkdir -p "$T/repo"; echo "do it" > "$T/brief.md"
+export AGY_DELEGATE_CACHE="$T/cache"
 run() { STUB="$1" AGY="$T/agy" bash "$HERE/delegate.sh" --repo "$T/repo" --name t --brief "$T/brief.md" --effort low > "$T/out.txt" 2>&1; echo $?; }
 
 check "delegate ok exits 0"            0 "$(run ok)"
@@ -38,5 +41,47 @@ printf 'true\r\n# comment\n' > "$T/custom/.agy/verify.cmd"
 check "verify.cmd pass -> 0"            0 "$(bash "$HERE/verify.sh" "$T/custom" >/dev/null; echo $?)"
 printf 'true\nfalse\n' > "$T/custom/.agy/verify.cmd"
 check "verify.cmd fail -> 1"            1 "$(bash "$HERE/verify.sh" "$T/custom" >/dev/null; echo $?)"
+
+check "delegate prints model"           1 "$(grep -c '^model=gemini-4-hydrogen-low$' "$T/out.txt")"
+
+# pick-model.sh: plan-aware ranking (fresh cache per case)
+pick() { rm -rf "$T/cache"; MODELS="$1" AGY="$T/agy" bash "$HERE/pick-model.sh" "${@:2}" 2>/dev/null; }
+L_CN='gemini-4-neon-low\tN\ngemini-4-neon-high\tN\ngemini-4-carbon-low\tC\ngemini-4-carbon-medium\tC\ngemini-4-carbon-high\tC\ngemini-3.8-flash-low\tF\nclaude-opus-4-6-thinking\tX\n'
+check "pick: carbon beats neon"          gemini-4-carbon-medium "$(pick "$L_CN" --effort medium)"
+check "pick: xhigh falls back to high"   gemini-4-carbon-high   "$(pick "$L_CN" --effort xhigh)"
+check "pick: scout prefers flash"        gemini-3.8-flash-low   "$(pick "$L_CN" --role scout --effort medium)"
+check "pick: env override order"         gemini-4-neon-high     "$(AGY_DELEGATE_BUILD=gemini-4-neon pick "$L_CN" --effort xhigh)"
+check "pick: unknown gemini fallback"    gemini-5-zeta-low      "$(pick 'gemini-5-zeta-low\tZ\n' --effort high)"
+check "pick: nothing usable -> 2"        2 "$(pick 'claude-opus-4-6-thinking\tX\n' --effort low >/dev/null; echo $?)"
+
+# worktree.sh: parallel phases on separate branches
+G="$T/proj"; W="$HERE/worktree.sh"
+mkdir -p "$G" && cd "$G" && git init -q -b main && git config user.email t@t && git config user.name t
+printf 'a\n' > a.txt; printf 'b\n' > b.txt; printf 'x\n' > shared.txt; git add -A && git commit -qm init
+WA=$(bash "$W" add "$G" pa); WB=$(bash "$W" add "$G" pb)
+check "worktree add makes dirs"          "yes" "$([ -d "$WA" ] && [ -d "$WB" ] && echo yes)"
+echo a2 >> "$WA/a.txt"; echo b2 >> "$WB/b.txt"
+check "merge refuses uncommitted"        1 "$(bash "$W" merge "$G" pa >/dev/null 2>&1; echo $?)"
+bash "$W" commit "$G" pa "phase a" >/dev/null; bash "$W" commit "$G" pb "phase b" >/dev/null
+check "merge phase a"                    0 "$(bash "$W" merge "$G" pa >/dev/null; echo $?)"
+check "merge phase b (disjoint files)"   0 "$(bash "$W" merge "$G" pb >/dev/null; echo $?)"
+check "both changes on main"             "a2 b2" "$(tail -1 "$G/a.txt") $(tail -1 "$G/b.txt")"
+check "remove merged phase"              0 "$(bash "$W" remove "$G" pa >/dev/null; echo $?)"
+WC=$(bash "$W" add "$G" pc); WD=$(bash "$W" add "$G" pd)
+echo c > "$WC/shared.txt"; echo d > "$WD/shared.txt"
+bash "$W" commit "$G" pc "c" >/dev/null; bash "$W" commit "$G" pd "d" >/dev/null
+bash "$W" merge "$G" pc >/dev/null
+check "overlapping phase -> conflict 5"  5 "$(bash "$W" merge "$G" pd >/dev/null; echo $?)"
+check "conflict merge was aborted"       "" "$(git -C "$G" status --porcelain)"
+check "remove unmerged refuses"          1 "$(bash "$W" remove "$G" pd >/dev/null 2>&1; echo $?)"
+check "remove unmerged --force"          0 "$(bash "$W" remove "$G" pd --force >/dev/null; echo $?)"
+
+# verify.sh --phase, read from the main checkout inside a worktree
+mkdir -p "$G/.agy"; echo 'false' > "$G/.agy/verify.cmd"; echo 'true' > "$G/.agy/verify-pe.cmd"
+WE=$(cd "$G" && bash "$W" add "$G" pe)
+check "worktree uses main verify.cmd"    1 "$(bash "$HERE/verify.sh" "$WE" >/dev/null 2>&1; echo $?)"
+check "worktree uses verify-PHASE.cmd"   0 "$(bash "$HERE/verify.sh" "$WE" --phase pe >/dev/null 2>&1; echo $?)"
+bash "$W" remove "$G" pe --force >/dev/null
+cd "$HERE"
 
 [ $fails -eq 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

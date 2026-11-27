@@ -1,22 +1,42 @@
 #!/usr/bin/env bash
 # Detect and run the project's checks; Claude's independent verdict, not Gemini's.
-# Usage: verify.sh REPO [--dry-run]
-# Commands come from REPO/.agy/verify.cmd (one per line) if present, else auto-detected.
+# Usage: verify.sh REPO [--dry-run] [--phase NAME]
+# Commands come from .agy/verify-NAME.cmd (with --phase), else .agy/verify.cmd (one per line), else auto-detected.
+# In a phase worktree these files are read from the main checkout (.agy/ is gitignored).
 # Exit: 0 all pass · 1 something failed · 4 nothing to run
 set -uo pipefail
 
-repo="${1:?usage: verify.sh REPO [--dry-run]}"
-dry="${2:-}"
+repo="${1:?usage: verify.sh REPO [--dry-run] [--phase NAME]}"; shift
+dry="" phase=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) dry="--dry-run"; shift ;;
+    --phase) phase="$2"; shift 2 ;;
+    *) echo "unknown arg: $1" >&2; exit 1 ;;
+  esac
+done
 cd "$repo" || exit 1
 
 cmds=()
 has_script() { grep -Eq "\"$1\"[[:space:]]*:" package.json 2>/dev/null; }
 
-if [ -f .agy/verify.cmd ]; then
+# .agy/ is gitignored, so a phase worktree has none: fall back to the main checkout's verify.cmd
+main=""
+common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && main="$(dirname "$common")"
+vcmd=""
+names=(verify.cmd); [ -n "$phase" ] && names=("verify-$phase.cmd" verify.cmd)
+for n in "${names[@]}"; do
+  for d in .agy "$main/.agy"; do
+    [ -f "$d/$n" ] && { vcmd="$d/$n"; break 2; }
+  done
+done
+[ -n "$phase" ] && [ "$vcmd" = "${vcmd%verify-$phase.cmd}" ] && echo "note: no verify-$phase.cmd, running the full checks" >&2
+
+if [ -n "$vcmd" ]; then
   while IFS= read -r line || [ -n "$line" ]; do
     line="${line%$'\r'}"
     [ -n "$line" ] && [ "${line#\#}" = "$line" ] && cmds+=("$line")
-  done < .agy/verify.cmd
+  done < "$vcmd"
 else
   if [ -f package.json ]; then
     pm=npm

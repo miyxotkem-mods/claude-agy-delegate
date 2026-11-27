@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# One git worktree + branch per parallel phase, so Gemini workers never write over each other.
+# Usage:
+#   worktree.sh add    REPO PHASE    → prints the worktree path (branch agy/PHASE from REPO's HEAD)
+#   worktree.sh commit REPO PHASE MSG → commits everything in the phase worktree (after Claude's review)
+#   worktree.sh merge  REPO PHASE    → merges agy/PHASE into REPO's current branch (--no-ff)
+#   worktree.sh remove REPO PHASE [--force]   (--force also drops an unmerged branch)
+#   worktree.sh list   REPO
+# Worktrees live beside the repo in REPO.agy-wt/PHASE, outside the repo so test runners don't pick them up.
+# If REPO/.agy/setup.cmd exists, `add` runs each line in the new worktree (e.g. `pnpm install`).
+# Exit: 0 ok · 1 usage/git error · 5 merge conflict (merge aborted, conflicting files printed)
+set -uo pipefail
+
+cmd="${1:-}" repo="${2:-}" phase="${3:-}"
+[ -n "$cmd" ] && [ -n "$repo" ] || { sed -n '3,8p' "$0" >&2; exit 1; }
+repo="$(cd "$repo" && pwd)" || exit 1
+git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 || { echo "not a git repo: $repo" >&2; exit 1; }
+need_phase() {
+  [ -n "$phase" ] || { echo "PHASE required" >&2; exit 1; }
+  case "$phase" in *[!A-Za-z0-9._-]*) echo "phase must be [A-Za-z0-9._-]" >&2; exit 1 ;; esac
+}
+wt="$repo.agy-wt/$phase"
+br="agy/$phase"
+
+case "$cmd" in
+  add)
+    need_phase
+    [ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ] || {
+      echo "commit or stash changes in $repo first; workers branch from HEAD" >&2; exit 1; }
+    git -C "$repo" worktree add -q -b "$br" "$wt" HEAD || exit 1
+    if [ -f "$repo/.agy/setup.cmd" ]; then
+      while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        [ -n "$line" ] && [ "${line#\#}" = "$line" ] || continue
+        (cd "$wt" && bash -c "$line") >/dev/null 2>&1 || { echo "setup failed in $wt: $line" >&2; exit 1; }
+      done < "$repo/.agy/setup.cmd"
+    fi
+    echo "$wt"
+    ;;
+  commit)
+    need_phase
+    msg="${4:?commit message required}"
+    git -C "$wt" add -A && git -C "$wt" commit -q -m "$msg" || { echo "nothing to commit in $wt" >&2; exit 1; }
+    echo "COMMITTED $br $(git -C "$wt" rev-parse --short HEAD)"
+    ;;
+  merge)
+    need_phase
+    [ -z "$(git -C "$wt" status --porcelain --untracked-files=normal 2>/dev/null)" ] || {
+      echo "worker left uncommitted changes in $wt; commit them on $br first" >&2; exit 1; }
+    if git -C "$repo" merge --no-ff -q -m "Merge phase $phase" "$br" >/dev/null 2>&1; then
+      echo "MERGED $br"
+    else
+      echo "CONFLICT $br"
+      git -C "$repo" diff --name-only --diff-filter=U | sed 's/^/    /'
+      git -C "$repo" merge --abort
+      exit 5
+    fi
+    ;;
+  remove)
+    need_phase
+    if [ "${4:-}" = "--force" ]; then
+      git -C "$repo" worktree remove --force "$wt" 2>/dev/null || true
+      git -C "$repo" branch -q -D "$br"
+    else
+      git -C "$repo" merge-base --is-ancestor "$br" HEAD || { echo "$br is not merged; use --force to drop it" >&2; exit 1; }
+      git -C "$repo" worktree remove "$wt" || { echo "$wt has uncommitted changes; use --force to discard" >&2; exit 1; }
+      git -C "$repo" branch -q -d "$br"
+    fi
+    echo "REMOVED $br"
+    ;;
+  list)
+    git -C "$repo" worktree list | grep -F ".agy-wt/" || echo "no phase worktrees"
+    ;;
+  *) echo "unknown command: $cmd" >&2; exit 1 ;;
+esac
