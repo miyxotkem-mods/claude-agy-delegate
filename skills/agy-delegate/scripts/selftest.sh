@@ -485,9 +485,21 @@ mkdir -p "$T/cache/slots/7"; echo $$ > "$T/cache/slots/7/pid"; echo "$SR/.agy" >
 [ -r /proc/$$/winpid ] && cat /proc/$$/winpid > "$T/cache/slots/7/winpid"   # Git Bash: the hook checks the Windows pid
 check "guard: live run in this repo -> block" 1 "$(hk "$SR" | grep -c '"decision": "block".*worker boil round 1')"
 check "guard: other repo -> silent"      "" "$(hk "$T/askrepo")"
-ln -s "$SR" "$T/secrepo-alias"; echo "$T/secrepo-alias/.agy" > "$T/cache/slots/7/logdir"   # another spelling of the same dir (like Windows 8.3 names)
-check "guard: other spelling, same dir"  1 "$(hk "$SR" | grep -c block)"
-echo "$SR/.agy" > "$T/cache/slots/7/logdir"
+# the same dir under another spelling must still match: on Windows the real 8.3 short name (THINHP~1),
+# elsewhere a symlink. Git Bash's ln -s copies instead of linking, so it can't stand in there.
+alias=""
+if command -v cygpath >/dev/null 2>&1; then
+  short="$(cygpath -ms "$SR" 2>/dev/null)"; [ -n "$short" ] && [ "$short" != "$(cygpath -m "$SR")" ] && alias="$short"
+else
+  ln -s "$SR" "$T/secrepo-alias" 2>/dev/null && [ -L "$T/secrepo-alias" ] && alias="$T/secrepo-alias"
+fi
+if [ -n "$alias" ]; then
+  echo "$alias/.agy" > "$T/cache/slots/7/logdir"
+  check "guard: other spelling, same dir"  1 "$(hk "$SR" | grep -c block)"
+  echo "$SR/.agy" > "$T/cache/slots/7/logdir"
+else
+  echo "skip guard other-spelling check (no 8.3 short name or symlink for this path)"
+fi
 check "guard: never twice in a row"      "" "$(hk "$SR" true)"
 echo 999999 > "$T/cache/slots/7/pid"; [ -f "$T/cache/slots/7/winpid" ] && echo 999999 > "$T/cache/slots/7/winpid"
 check "guard: dead run -> silent"        "" "$(hk "$SR")"
