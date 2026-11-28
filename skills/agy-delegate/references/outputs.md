@@ -4,7 +4,10 @@
 |---|---|---|
 | 0 | report received and schema-valid | review it (Step 4) |
 | 1 | usage error | fix the command |
-| 2, `AGY_FAILED` | agy failed or timed out | read `.agy/run-<name>-<n>.err` / `.json`, retry once, then tell the user |
+| 2, `AGY_FAILED` | agy failed or timed out | read the `error_class=` line below it; else `.agy/run-<name>-<n>.err` / `.json`; retry once, then tell the user |
+| `error_class=print_timeout` | agy stopped the turn at `--timeout` (default 30m) and killed its background tasks | the work may be partial: review it, then resume with `--resume` or a longer `--timeout` |
+| `error_class=outer_timeout` | agy hung past `--timeout` + 2 min and was killed from outside | retry once; if it repeats, check agy (sign-in, `agy --version`) |
+| `error_class=…` other, `retryable=` | agy's own reason (`agy_error=` has its message) | `retryable=true` → retry later; false → fix the cause or tell the user |
 | 3, `NO_STRUCTURED_REPORT` | agy answered without a valid report | same as 2 |
 | 6, `CONTROL_FILES_RESTORED` | the worker edited/deleted `.agy/verify*.cmd`, `setup.cmd` or the brief; already restored | treat the round as suspect; say so in the fix request |
 | 6, `CONTROL_FILE_REJECTED` | a new `verify.cmd` / `verify-<name>.cmd` appeared; moved aside as `*.rejected-*` | same |

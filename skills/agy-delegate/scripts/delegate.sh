@@ -181,13 +181,34 @@ acquire_slot() {
 acquire_slot || { echo "AGY_FAILED no free worker slot after ${AGY_SLOT_WAIT:-3600}s (AGY_MAX_WORKERS=$max_workers)"; exit 2; }
 tree0w="$(tree_state "$workdir")"; head0w="$(git -C "$workdir" rev-parse -q --verify HEAD 2>/dev/null)"
 
+# Outer time limit, a backstop only: agy enforces --print-timeout itself and kills its background tasks
+# (probe E5), but a hang before the turn starts would never end. --print-timeout + 2 min; an outer kill
+# left no processes behind in the probe (E6). AGY_OUTER_GRACE changes the 120 s margin.
+bound="$("$PY" -c '
+import re, sys
+t = sys.argv[1].strip()
+g = int(sys.argv[2])
+if t.isdigit():
+    print(int(t) + g); raise SystemExit
+parts = re.findall(r"(\d+(?:\.\d+)?)(h|m|s)", t)
+secs = sum(float(n) * {"h": 3600, "m": 60, "s": 1}[u] for n, u in parts)
+print(int(secs) + g if secs > 0 else 0)' "$tmo" "${AGY_OUTER_GRACE:-120}" 2>/dev/null)"
+olim=()
+if [ -n "$bound" ] && [ "$bound" -gt 0 ] 2>/dev/null; then
+  if command -v timeout >/dev/null 2>&1; then olim=(timeout -k 15 "$bound")
+  elif command -v gtimeout >/dev/null 2>&1; then olim=(gtimeout -k 15 "$bound")
+  else olim=("$PY" "$HERE/timeout.py" "$bound"); fi
+fi
+
 run_agy() {
-  # shortcut: brief goes in argv, Windows caps a command line at ~32k chars; switch to --input-format stream-json if briefs grow that big
+  # brief goes in argv (Windows caps a command line at ~32k chars). agy reads stdin only with
+  # --input-format stream-json, which also changes the output format (probe E2); not worth it for normal briefs.
   args=(-p "$(cat "$brief")" --model "$model" --output-format json
         --json-schema "$SCHEMA" --print-timeout "$tmo" --add-dir "$workdir" ${incl[@]+"${incl[@]}"} ${mode[@]+"${mode[@]}"})
   [ -n "$resume" ] && args=(-r "$resume" "${args[@]}")
-  (cd "$workdir" && "$AGY" "${args[@]}") > "$out" 2> "$err"
+  (cd "$workdir" && ${olim[@]+"${olim[@]}"} "$AGY" "${args[@]}") > "$out" 2> "$err"
   rc=$?
+  outer=""; [ $rc -eq 124 ] && [ ${#olim[@]} -gt 0 ] && outer=1
 }
 run_agy
 
@@ -281,7 +302,7 @@ pathmap="$snap/pathmap"
     fi
   fi; } > "$pathmap"
 # Windows consoles default to cp1252; reports often contain non-ASCII (e.g. Vietnamese)
-PATHMAP="$pathmap" PYTHONIOENCODING=utf-8 "$PY" - "$out" "$rc" "$err" "$SCHEMA" "$guard" "$rwt" "$repo" \
+OUTER_TIMEOUT="${outer:-}" PATHMAP="$pathmap" PYTHONIOENCODING=utf-8 "$PY" - "$out" "$rc" "$err" "$SCHEMA" "$guard" "$rwt" "$repo" \
   "$HERE" "$ledger" "$name" "$round" "$tier" "$model" "$ro" "$logdir" "$role" <<'EOF'
 import json, os, sys
 [s.reconfigure(newline="\n") for s in (sys.stdout, sys.stderr) if hasattr(s, "reconfigure")]  # Windows: no CRLF on pipes
@@ -299,11 +320,38 @@ def done(code):
 def tail(path):
     try: return open(path, encoding="utf-8", errors="replace").read()[-1500:]
     except OSError: return ""
+def error_class(d):
+    """agy reports why a run ended: finished_reason / error in the result, reason / retryable in a JSON
+    line on stderr (probe E5: print_timeout, retryable false). Print them so Claude knows what to do."""
+    reason, retry = (d or {}).get("finished_reason"), None
+    try:
+        for line in reversed(open(err, encoding="utf-8", errors="replace").read().splitlines()):
+            i = line.find("{")
+            if i < 0:
+                continue
+            try:
+                e = json.loads(line[i:])
+            except ValueError:
+                continue
+            if isinstance(e, dict) and ("reason" in e or "retryable" in e):
+                reason = reason or e.get("reason") or e.get("status")
+                retry = e.get("retryable")
+                break
+    except OSError:
+        pass
+    if os.environ.get("OUTER_TIMEOUT"):
+        reason = "outer_timeout"
+    if reason:
+        print(f"error_class={reason}" + (f" retryable={str(retry).lower()}" if retry is not None else ""))
+    if (d or {}).get("error"):
+        print(f"agy_error={str(d['error'])[:400]}")
 try:
     d = json.load(open(out, encoding="utf-8"))
     if not isinstance(d, dict): raise ValueError("not an object")
 except Exception:
-    print(f"AGY_FAILED exit={rc} output_not_json\n{tail(err)}")
+    print(f"AGY_FAILED exit={rc} output_not_json")
+    error_class(None)
+    print(tail(err))
     done(2)
 s = d.get("structured_output")
 u = d.get("usage") or {}
@@ -314,6 +362,7 @@ if isinstance(u, dict) and isinstance(u.get("total_tokens"), int): row["tokens"]
 print(f"agy_status={d.get('status') or ''} turns={d.get('num_turns') or ''} seconds={round(secs) if isinstance(secs, (int, float)) else ''} tokens={u.get('total_tokens', '') if isinstance(u, dict) else ''}")
 if rc != 0 or d.get("status") != "SUCCESS":
     print(f"AGY_FAILED exit={rc}")
+    error_class(d)
     print(str(d.get("response") or "")[-1500:] or tail(err))
     done(2)
 
