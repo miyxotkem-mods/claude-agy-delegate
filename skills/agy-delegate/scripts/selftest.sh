@@ -513,10 +513,11 @@ GS="$HERE/guard-stop.sh"; hk() { printf '{"cwd":"%s","stop_hook_active":%s}' "$1
 check "guard: no .agy -> silent"          "" "$(hk "$T/askrepo/src" 2>/dev/null; hk /)"
 check "guard: nothing pending -> silent"  "" "$(hk "$SR")"
 mkdir -p "$T/cache/slots/7"; echo $$ > "$T/cache/slots/7/pid"; echo "$SR/.agy" > "$T/cache/slots/7/logdir"; echo "worker boil round 1" > "$T/cache/slots/7/what"
+[ -r /proc/$$/winpid ] && cat /proc/$$/winpid > "$T/cache/slots/7/winpid"   # Git Bash: the hook checks the Windows pid
 check "guard: live run in this repo -> block" 1 "$(hk "$SR" | grep -c '"decision": "block".*worker boil round 1')"
 check "guard: other repo -> silent"      "" "$(hk "$T/askrepo")"
 check "guard: never twice in a row"      "" "$(hk "$SR" true)"
-echo 999999 > "$T/cache/slots/7/pid"
+echo 999999 > "$T/cache/slots/7/pid"; [ -f "$T/cache/slots/7/winpid" ] && echo 999999 > "$T/cache/slots/7/winpid"
 check "guard: dead run -> silent"        "" "$(hk "$SR")"
 rm -rf "$T/cache/slots/7"
 echo '{"phases":[{"id":"hero","status":"review"},{"id":"nav","status":"running"}]}' > "$SR/.agy/plan.json"
