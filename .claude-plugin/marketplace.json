@@ -3,6 +3,6 @@
   "description": "Claude to Gemini delegation via agy.",
   "owner": { "name": "miyxotkem" },
   "plugins": [
-    { "name": "agy-delegate", "source": "./", "description": "Claude plans, Gemini (agy) executes, Claude reviews." }
+    { "name": "agy-delegate", "source": "./", "description": "Claude plans and reviews; Gemini (agy) codes, reads large context, reviews and runs background work." }
   ]
 }

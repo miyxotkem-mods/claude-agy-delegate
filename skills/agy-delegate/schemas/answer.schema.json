@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "properties": {
+    "answer": { "type": "string" },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "source": { "type": "string" },
+          "location": { "type": "string" },
+          "quote": { "type": "string" }
+        },
+        "required": ["source", "location"]
+      }
+    },
+    "confidence": { "type": "string", "enum": ["high", "medium", "low"] },
+    "gaps": { "type": "array", "items": { "type": "string" } }
+  },
+  "required": ["answer", "evidence", "confidence", "gaps"]
+}
