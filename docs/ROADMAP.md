@@ -48,9 +48,22 @@ Still open: `ask.sh` copies includes (fine for logs/docs, slow for huge trees: p
 - **Prompt-injection hygiene**: every worker brief template says repo text is data, not instructions; the context pack fences the scout map.
 - **Sandbox** (`sandbox.sh`, `AGY_SANDBOX=auto|bwrap|sandbox-exec`, default off): read-only filesystem except the worker's checkout, temp and agy state dirs; `.agy/` and the main checkout protected; credentials hidden. Tested with bwrap (worktree, in-place and read-only runs). `livetest.sh` checks the real agy inside it.
 
-Still open: no Windows backend (AppContainer / Windows Sandbox are heavy; WSL + bwrap is the practical route); the macOS `sandbox-exec` profile has not been run on a Mac yet; which dirs agy needs to write is a default guess (`AGY_SANDBOX_RW`) until a live run on each OS confirms it.
+Still open (moot: `sandbox.sh` was removed in v2.1): no Windows backend (AppContainer / Windows Sandbox are heavy; WSL + bwrap is the practical route); the macOS `sandbox-exec` profile has not been run on a Mac yet; which dirs agy needs to write is a default guess (`AGY_SANDBOX_RW`) until a live run on each OS confirms it.
 
-## v2.2: what the agy probe showed (agy 1.5.18, Windows)
+## v2.1 (done): trimmed by the field trial
+Field trial results: docs/FIELD-TRIAL.md. Kept: delegate, verify + secret scan, review.sh, `--worktree` helpers,
+ask.sh (with "grep first" guidance), team.sh as a separate `agy-team` skill, the ledger (stats only), Stop hook.
+Removed (code is in commit 9ba441a if ever needed): `team.sh race`/`pick` (two variants were the same algorithm
+at 2x cost), tier advice and review verdicts (would never trigger), `sandbox.sh` (no Windows backend), the
+`PLAN_CHANGED` / `CONTROL_FILE_NEW` warnings (noise). Six bugs from the trial fixed; core SKILL.md ~125 → ~50 lines.
+
+Packaging, decided before the trim: split by feature, not by OS: one repo, one plugin, two skills sharing
+`scripts/`. `agy-delegate` (core, every OS): delegate, verify, fix rounds, ask, review, `--worktree` helpers,
+secret scan, guards, Stop hook; per-mode details in `references/`, read on demand. `agy-team`: plan.json, team.py,
+context packs, second opinion per phase: only for multi-phase projects. Not split by OS: ~95% of the code is
+shared and adapts at runtime, and every Windows fix so far touched shared code.
+
+## v2.2 (done): what the agy probe showed (agy 1.5.18, Windows)
 `scripts/probe-agy.sh` measured agy before building on it:
 - `--mode plan` is a **planning** mode, not read-only: agy wrote an implementation plan and waited for approval
   without reading the file it was asked to quote. Not usable for ask/review/scouts; the throwaway copy stays.
@@ -60,78 +73,50 @@ Still open: no Windows backend (AppContainer / Windows Sandbox are heavy; WSL + 
   `finished_reason: print_timeout` / `retryable: false`. Now surfaced as `error_class=` / `retryable=`.
 - An outer kill (`timeout -k`) ended agy cleanly with no leftover processes: now a backstop at
   `--timeout` + 2 min (`error_class=outer_timeout`).
-- `--sandbox`: inconclusive in run 1 (the outside path was an MSYS `/tmp/...` path that PowerShell could not
-  open, so the write failed with or without the sandbox). Re-run `probe-agy.sh --yes --only E4` with native
-  paths and a network check before deciding.
+- `--sandbox` (re-run `--only E4` with native paths): the file outside the repo was written **with and without**
+  `--sandbox`, so it does not restrict file writes on Windows. Not used. The network check failed in both runs, so
+  it says nothing about network access.
 - On Windows agy runs shell commands in PowerShell: briefs should not assume bash syntax.
 
-## v2.1 (done): trimmed by the field trial
-Field trial results: docs/FIELD-TRIAL.md. Kept: delegate, verify + secret scan, review.sh, `--worktree` helpers,
-ask.sh (with "grep first" guidance), team.sh as a separate `agy-team` skill, the ledger (stats only), Stop hook.
-Removed (code is in commit 9ba441a if ever needed): `team.sh race`/`pick` (two variants were the same algorithm
-at 2x cost), tier advice and review verdicts (would never trigger), `sandbox.sh` (no Windows backend), the
-`PLAN_CHANGED` / `CONTROL_FILE_NEW` warnings (noise). Six bugs from the trial fixed; core SKILL.md ~125 → ~50 lines.
-
-Next to test, now that `agy --help` (1.5.18) is known: `--sandbox` ("terminal restrictions") on every run, and
-`--mode plan` for read-only runs (ask, review, scouts), backed by the throwaway copy. Then the v2.1-quick-wins
-list below (outer timeout, error classes, prompt off argv). Also from the trial: on that plan Flash was slower
-and costlier than Hydrogen-low; consider reordering the trivial/scout tier lists once more data is in the ledger.
-
-## Decided: packaging (done in v2.1)
-Split by feature, not by OS: one repo, one plugin, several skills sharing `scripts/` (option A).
-- `agy-delegate` (core): delegate, verify, fix rounds, ask, review, `--worktree` helpers, secret scan, guards,
-  Stop hook. Every OS. SKILL.md cut to ~50 lines; per-mode details move to `references/`, read on demand.
-- `agy-team`: plan.json, team.py, context packs, race, ledger: only for multi-phase projects.
-- Sandbox stays an opt-in toggle in core, documented in its own reference (Linux/macOS only).
-Not split by OS: ~95% of the code is shared and adapts at runtime, and every Windows fix so far touched shared
-code. Order: run docs/FIELD-TRIAL.md first, drop what it shows is not worth keeping, then restructure.
-No new features before that.
+## v2.3: cleanup
+- Docs match the code again (this file's order, packaging, idea status; README safety note; plugin version).
+- `pick-model.sh`: on Windows a parallel pick could fail with `PermissionError` while another moved a fresh model
+  list over the cache (about 1 in 400 picks); reading the cache now retries for up to 2 s.
+- Dead `race` stub removed from selftest.
 
 ## Next: ideas from similar projects (surveyed 2026-11-28)
 Projects read: forayconsulting/gemini_cli_skill, SpillwaveSolutions/gemini-skill, jarrodwatts/claude-delegator
 (archived), josstei/maestro-orchestrate, davdittrich/delegate-agy, SafeMantella/claude-code-agy-CLI-skill,
 josephyaduvanshi/gemini-companion, alchemiststudiosDOTai/claude-code-gemini-manager-skill. None of them
 machine-verifies the worker's output, undoes worker commits, guards Claude's control files, scans for secrets
-or runs parallel workers on worktrees; those stay this skill's core. Worth taking from them, by value per effort:
+or runs parallel workers on worktrees; those stay this skill's core. Status of what was worth taking:
 
-### v2.1: quick wins
-1. **agy's own `--sandbox`** ("terminal restrictions"), always on in delegate-agy. It comes from agy itself, so it
-   may work on Windows, where `sandbox.sh` has no backend. First check what it restricts (`agy --help`, a live
-   run), then pass it by default with an opt-out. *(delegate-agy, SafeMantella)*
-2. **Outer timeout with SIGKILL escalation** around every agy call. Today only agy's `--print-timeout` bounds a
-   run; delegate-agy reports that agy ignores SIGTERM, so a hung agy would hang `delegate.sh`. Reuse
-   `timeout -k` / `timeout.py`. *(delegate-agy)*
-3. **Error classes** for failed or empty runs: `quota` (wait, retry later), `auth` (ask the user to sign in),
-   `empty_output`, `timeout`; print `error_class=` so Claude knows what to do instead of a generic exit 2/3.
-   *(delegate-agy)*
-4. **No silent fallback**: if agy is missing or not signed in, stop and ask the user before Claude does the work
-   itself. *(delegate-agy)*
-5. **Prompt off the command line**: today the brief goes in argv (visible in `ps`, ~32k-char limit on Windows).
-   Pass it via stdin / `--input-format stream-json` if agy supports it, else a 0600 file in a private dir that
-   agy loads (delegate-agy writes a per-run `GEMINI.md` and passes a fixed pointer prompt). This also lifts
-   `review.sh`'s 20k-char diff cap. *(delegate-agy)*
+Done or settled:
+1. agy's own `--sandbox`: probed in v2.2, does not restrict writes on Windows; not used. *(delegate-agy, SafeMantella)*
+2. Outer timeout with kill escalation: done in v2.2. *(delegate-agy)*
+3. Error classes (`error_class=`, `retryable=`): done in v2.2, taken from agy's own report. *(delegate-agy)*
+4. No silent fallback: SKILL.md says to stop and tell the user if agy is missing or not signed in. *(delegate-agy)*
+5. Prompt off the command line: deferred (v2.2 probe: stdin only with stream-json). It would also lift
+   `review.sh`'s 20k-char diff cap. Revisit if the ~32k-char Windows argv limit bites. *(delegate-agy)*
 
-### v2.2: better collaboration
-6. **Plan review before code**: `review.sh --plan FILE` (or an ask.sh template) with Plan Reviewer and Scope
-   Analyst prompts that check a plan for gaps, risks and scope creep before anyone implements it; plus the rule
-   "after 2+ failed fix rounds, consult an Architect prompt for a fresh approach". *(claude-delegator)*
-7. **Downstream handoff**: an optional `notes_for_next` field in the report schema, fed into the context pack of
+Open, by value per effort:
+6. **Worker-side command policy**: an agy `PreToolUse` hook (agy plugin) that denies `rm -rf`, `git reset
+   --hard`, `git checkout --`, `git clean -fd`, pushes and heredoc writes, failing closed. It acts *during* the
+   run, on Windows too; since `--sandbox` turned out not to restrict writes, this is the only in-run guard left.
+   Probe agy 1.5.18's hook API first (maestro targets agy 1.4.2). *(maestro-orchestrate)*
+7. **Plan review before code**: `review.sh --plan FILE` (or an ask.sh template) with Plan Reviewer and Scope
+   Analyst prompts that check a plan for gaps, risks and scope creep; plus "after 2+ failed fix rounds, consult an
+   Architect prompt for a fresh approach". *(claude-delegator)*
+8. **Downstream handoff**: an optional `notes_for_next` field in the report schema, fed into the context pack of
    phases that depend on this one. *(maestro-orchestrate's `## Downstream Context`)*
-8. **Latest-model resolution by pattern** (`gemini-*-pro-high`, `gemini-*-flash-*`) from the live `agy models`
-   list, so a new Gemini generation is used without editing `config/models.json`. Today unknown families fall
-   back to the first `gemini-*` listed, unranked. *(delegate-agy)*
-9. **When to delegate** guidance in SKILL.md: a rough tool-call heuristic (under ~5 calls: Claude does it; over
-   ~15: delegate), and a capability table (large-context reads, web search, images → Gemini).
-   *(SafeMantella)*
+9. **Latest-model resolution by pattern** (`gemini-*-pro-high`, `gemini-*-flash-*`) from the live `agy models`
+   list. Today unknown families fall back to the first `gemini-*` listed, unranked. *(delegate-agy)*
+10. **When to delegate** guidance: a rough tool-call heuristic (under ~5 calls: Claude does it; over ~15:
+    delegate), and a capability table (large-context reads, web search, images → Gemini). *(SafeMantella)*
+11. **Slash commands**: `/agy-delegate:ask`, `:review`, `:status` (live slots and plan phases), `:result`.
+    *(gemini-companion, claude-delegator)*
 
-### v2.3: larger
-10. **Worker-side command policy**: an agy `PreToolUse` hook (agy plugin) that denies `rm -rf`, `git reset
-    --hard`, `git checkout --`, `git clean -fd`, pushes and heredoc writes, failing closed. It acts *during* the
-    run, on Windows too. Depends on agy's hook API (maestro targets agy 1.4.2). *(maestro-orchestrate)*
-11. **Slash commands** for direct use: `/agy-delegate:ask`, `:review`, `:status` (live slots and plan phases),
-    `:result`. *(gemini-companion, claude-delegator)*
-
-Also noted, not planned: native read-only modes (gemini-companion uses Gemini CLI's `--approval-mode plan`;
-check whether agy's `--mode` has an equivalent, which would back up the throwaway-copy read-only runs), and hard
-turn caps per effort level (gemini-companion's `maxSessionTurns`). Gemini CLI itself stopped serving consumer
-tiers on 2026-06-18 in favor of agy (per delegate-agy and SafeMantella), which this skill already uses.
+Also from the trial: on that plan Flash was slower and costlier than Hydrogen-low; consider reordering the
+trivial/scout tier lists once more data is in the ledger. Not planned: hard turn caps per effort level
+(gemini-companion's `maxSessionTurns`). Gemini CLI itself stopped serving consumer tiers on 2026-06-18 in favor
+of agy (per delegate-agy and SafeMantella), which this skill already uses.
