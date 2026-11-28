@@ -49,3 +49,52 @@ Still open: `ask.sh` copies includes (fine for logs/docs, slow for huge trees: p
 - **Sandbox** (`sandbox.sh`, `AGY_SANDBOX=auto|bwrap|sandbox-exec`, default off): read-only filesystem except the worker's checkout, temp and agy state dirs; `.agy/` and the main checkout protected; credentials hidden. Tested with bwrap (worktree, in-place and read-only runs). `livetest.sh` checks the real agy inside it.
 
 Still open: no Windows backend (AppContainer / Windows Sandbox are heavy; WSL + bwrap is the practical route); the macOS `sandbox-exec` profile has not been run on a Mac yet; which dirs agy needs to write is a default guess (`AGY_SANDBOX_RW`) until a live run on each OS confirms it.
+
+## Next: ideas from similar projects (surveyed 2026-11-28)
+Projects read: forayconsulting/gemini_cli_skill, SpillwaveSolutions/gemini-skill, jarrodwatts/claude-delegator
+(archived), josstei/maestro-orchestrate, davdittrich/delegate-agy, SafeMantella/claude-code-agy-CLI-skill,
+josephyaduvanshi/gemini-companion, alchemiststudiosDOTai/claude-code-gemini-manager-skill. None of them
+machine-verifies the worker's output, undoes worker commits, guards Claude's control files, scans for secrets
+or runs parallel workers on worktrees; those stay this skill's core. Worth taking from them, by value per effort:
+
+### v2.1: quick wins
+1. **agy's own `--sandbox`** ("terminal restrictions"), always on in delegate-agy. It comes from agy itself, so it
+   may work on Windows, where `sandbox.sh` has no backend. First check what it restricts (`agy --help`, a live
+   run), then pass it by default with an opt-out. *(delegate-agy, SafeMantella)*
+2. **Outer timeout with SIGKILL escalation** around every agy call. Today only agy's `--print-timeout` bounds a
+   run; delegate-agy reports that agy ignores SIGTERM, so a hung agy would hang `delegate.sh`. Reuse
+   `timeout -k` / `timeout.py`. *(delegate-agy)*
+3. **Error classes** for failed or empty runs: `quota` (wait, retry later), `auth` (ask the user to sign in),
+   `empty_output`, `timeout`; print `error_class=` so Claude knows what to do instead of a generic exit 2/3.
+   *(delegate-agy)*
+4. **No silent fallback**: if agy is missing or not signed in, stop and ask the user before Claude does the work
+   itself. *(delegate-agy)*
+5. **Prompt off the command line**: today the brief goes in argv (visible in `ps`, ~32k-char limit on Windows).
+   Pass it via stdin / `--input-format stream-json` if agy supports it, else a 0600 file in a private dir that
+   agy loads (delegate-agy writes a per-run `GEMINI.md` and passes a fixed pointer prompt). This also lifts
+   `review.sh`'s 20k-char diff cap. *(delegate-agy)*
+
+### v2.2: better collaboration
+6. **Plan review before code**: `review.sh --plan FILE` (or an ask.sh template) with Plan Reviewer and Scope
+   Analyst prompts that check a plan for gaps, risks and scope creep before anyone implements it; plus the rule
+   "after 2+ failed fix rounds, consult an Architect prompt for a fresh approach". *(claude-delegator)*
+7. **Downstream handoff**: an optional `notes_for_next` field in the report schema, fed into the context pack of
+   phases that depend on this one. *(maestro-orchestrate's `## Downstream Context`)*
+8. **Latest-model resolution by pattern** (`gemini-*-pro-high`, `gemini-*-flash-*`) from the live `agy models`
+   list, so a new Gemini generation is used without editing `config/models.json`. Today unknown families fall
+   back to the first `gemini-*` listed, unranked. *(delegate-agy)*
+9. **When to delegate** guidance in SKILL.md: a rough tool-call heuristic (under ~5 calls: Claude does it; over
+   ~15: delegate), and a capability table (large-context reads, web search, images → Gemini).
+   *(SafeMantella)*
+
+### v2.3: larger
+10. **Worker-side command policy**: an agy `PreToolUse` hook (agy plugin) that denies `rm -rf`, `git reset
+    --hard`, `git checkout --`, `git clean -fd`, pushes and heredoc writes, failing closed. It acts *during* the
+    run, on Windows too. Depends on agy's hook API (maestro targets agy 1.4.2). *(maestro-orchestrate)*
+11. **Slash commands** for direct use: `/agy-delegate:ask`, `:review`, `:status` (live slots and plan phases),
+    `:result`. *(gemini-companion, claude-delegator)*
+
+Also noted, not planned: native read-only modes (gemini-companion uses Gemini CLI's `--approval-mode plan`;
+check whether agy's `--mode` has an equivalent, which would back up the throwaway-copy read-only runs), and hard
+turn caps per effort level (gemini-companion's `maxSessionTurns`). Gemini CLI itself stopped serving consumer
+tiers on 2026-06-18 in favor of agy (per delegate-agy and SafeMantella), which this skill already uses.
