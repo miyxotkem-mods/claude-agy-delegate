@@ -60,10 +60,13 @@ Still open: no Windows backend (AppContainer / Windows Sandbox are heavy; WSL + 
   `finished_reason: print_timeout` / `retryable: false`. Now surfaced as `error_class=` / `retryable=`.
 - An outer kill (`timeout -k`) ended agy cleanly with no leftover processes: now a backstop at
   `--timeout` + 2 min (`error_class=outer_timeout`).
-- `--sandbox`: inconclusive in run 1 (the outside path was an MSYS `/tmp/...` path that PowerShell could not
-  open, so the write failed with or without the sandbox). Re-run `probe-agy.sh --yes --only E4` with native
-  paths and a network check before deciding.
-- On Windows agy runs shell commands in PowerShell: briefs should not assume bash syntax.
+- `--sandbox` restricts nothing observable on Windows: re-run with native paths, the worker wrote inside the
+  repo, wrote **outside** it and ran git, with or without `--sandbox`. Not used. (The network check could not
+  run: in PowerShell `curl` is `Invoke-WebRequest`.) So there is still no sandbox on Windows; the after-the-run
+  guards are the protection. Revisit if a later agy version documents what "terminal restrictions" means.
+- On Windows agy runs shell commands in PowerShell (`curl` there is `Invoke-WebRequest`, `>` writes UTF-16 by
+  default): briefs say what to run as intent or name the tool, not bash one-liners. Noted in references/outputs.md.
+- livetest 12/12 with the outer time limit in place (v2.2).
 
 ## v2.1 (done): trimmed by the field trial
 Field trial results: docs/FIELD-TRIAL.md. Kept: delegate, verify + secret scan, review.sh, `--worktree` helpers,
