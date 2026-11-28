@@ -170,7 +170,7 @@ clean
 check "read-only edit -> 7"                  7 "$(d3 edit --read-only)"
 check "read-only edit: real repo untouched"  "" "$(git -C "$R" status --porcelain)"
 check "read-only: throwaway copy removed"    1 "$(git -C "$R" worktree list | wc -l | tr -d ' ')"
-check "read-only edit in real repo -> 7"     7 "$(d3 edit_real --read-only)"
+check "read-only: other worker edits real repo -> 0" 0 "$(d3 edit_real --read-only)"
 clean
 check "read-only clean run -> 0"             0 "$(d3 nullusage --read-only)"
 check "read-only report paths -> real repo"  1 "$(d3 pwdpath --read-only >/dev/null; grep -c "\"$R/f.txt\"" "$T/out3.txt")"
@@ -184,9 +184,9 @@ check "verify.cmd delete -> 6, restored"     "6 false" "$(d3 delctl) $(cat "$R/.
 echo "do it" > "$T/brief.md"
 check "brief tamper -> 6, restored"          "6 do it" "$(d3 brief) $(cat "$T/brief.md")"
 check "new verify-NAME.cmd -> 6, moved aside" "6 no" "$(d3 newown) $([ -f "$R/.agy/verify-g.cmd" ] && echo yes || echo no)"
-check "new verify-other.cmd -> warn only"    "0 1" "$(d3 newother) $(grep -c '^CONTROL_FILE_NEW' "$T/out3.txt")"
+check "new verify-other.cmd -> no warning"   "0 0" "$(d3 newother) $(grep -c '^CONTROL_FILE' "$T/out3.txt")"
 echo '{"phases":[1]}' > "$R/.agy/plan.json"
-check "plan.json change reported, exit 0"    "0 1" "$(d3 plan) $(grep -c '^PLAN_CHANGED' "$T/out3.txt")"
+check "plan.json change: no false alarm"     "0 0" "$(d3 plan) $(grep -c '^PLAN_CHANGED' "$T/out3.txt")"
 clean
 # retired model with other error wording -> refresh and retry once
 check "retired model, other wording -> retry" "0 model=gemini-4-neon-low" "$(rm -rf "$T/cache"; GONE="$T/gone" d3 unknown) $(grep '^model=' "$T/out3.txt" | tail -1)"
@@ -349,6 +349,8 @@ sed 's#"src/b"#"src/a/sub"#' "$T/plan.ok" > "$P/.agy/plan.json"
 check "team: overlapping owns rejected" 1 "$(bash "$TM" validate "$P" >/dev/null; echo $?)"
 sed 's#\["scout"\],      "owns": \["src/a#["pb"],      "owns": ["src/a#; s#"depends_on": \["scout"\],      "owns": \["src/b"\]#"depends_on": ["pa"], "owns": ["src/b"]#' "$T/plan.ok" > "$P/.agy/plan.json"
 check "team: dependency cycle rejected" 1 "$(bash "$TM" validate "$P" 2>/dev/null | grep -c 'cycle')"
+sed 's#"src/b"#"src/a/sub"#; s#"id": "pa",    "tier": "simple", "depends_on": \["scout"\],      "owns": \["src/a/\*\*"\],  "status": "pending"#"id": "pa", "tier": "simple", "depends_on": ["scout"], "owns": ["src/a/**"], "status": "merged"#' "$T/plan.ok" > "$P/.agy/plan.json"
+check "team: merged phase owns nothing"  "PLAN_OK" "$(bash "$TM" validate "$P" 2>&1)"
 cp "$T/plan.ok" "$P/.agy/plan.json"
 check "team: next is the scout"         "launch scout" "$(bash "$TM" next "$P")"
 check "team: claude phase can't launch" 1 "$(bash "$TM" launch "$P" integ >/dev/null 2>&1; echo $?)"
@@ -389,8 +391,8 @@ check "team: fix used --resume, round 2" "2 cv-pb" "$(py -c 'import json,sys;d={
 check "team: pb back inside its owns"   0 "$(bash "$TM" check "$P" pb >/dev/null; echo $?)"
 check "team: merge pa"                  0 "$(bash "$TM" merge "$P" pa >/dev/null 2>&1; echo $?)"
 check "team: merge pb"                  0 "$(bash "$TM" merge "$P" pb >/dev/null 2>&1; echo $?)"
-check "ledger: merge recorded pass"     1 "$(grep -c '"type": "verdict", "name": "pa", "round": 1, "verdict": "pass"' "$P/.agy/ledger.jsonl")"
-check "ledger: fix implied round-1 fail" 1 "$(grep -c '"name": "pb", "round": 1, "verdict": "fail", "implied": true' "$P/.agy/ledger.jsonl")"
+check "ledger: rounds logged per phase" "1 2" "$(grep -c '"name": "pa"' "$P/.agy/ledger.jsonl") $(grep -c '"name": "pb"' "$P/.agy/ledger.jsonl")"
+check "ledger.sh stats per model"       1 "$(bash "$HERE/ledger.sh" stats "$P" | grep -c '^gemini-4-hydrogen-low	')"
 check "team: both changes on main"      "a2 b2" "$(tail -1 "$P/src/a/x.txt") $(tail -1 "$P/src/b/y.txt")"
 check "team: worktrees removed"         1 "$(git -C "$P" worktree list | wc -l | tr -d ' ')"
 check "team: next is Claude's phase"    "claude integ" "$(bash "$TM" next "$P")"
@@ -402,48 +404,6 @@ check "team: bad status rejected"       1 "$(bash "$TM" set "$P" pa status=bogus
 for i in 1 2 3 4 5 6 7 8 9 10 11 12; do bash "$TM" set "$P" integ "k$i=$i" >/dev/null & done; wait
 check "team: concurrent set keeps all"  12 "$(py -c 'import json,sys;p=[p for p in json.load(open(sys.argv[1]))["phases"] if p["id"]=="integ"][0];print(sum(1 for k in p if k.startswith("k")))' "$P/.agy/plan.json")"
 unset AGY STUB AGY_QUOTA_WAIT PROMPTS
-
-# ================= v1.7: race, ledger-driven tier advice =================
-export AGY="$T/agy5" AGY_QUOTA_WAIT=0
-RP="$T/race"; mkdir -p "$RP/src/c" && git -C "$RP" init -q -b main && git -C "$RP" config user.email t@t && git -C "$RP" config user.name t
-echo c > "$RP/src/c/c.txt"; echo .agy/ > "$RP/.gitignore"; git -C "$RP" add -A && git -C "$RP" commit -qm init
-mkdir -p "$RP/.agy"; echo "build c" > "$RP/.agy/brief-rc.md"; echo 'test -f src/c/ok' > "$RP/.agy/verify-rc.cmd"
-echo '{"integration_branch":"main","phases":[{"id":"rc","tier":"simple","depends_on":[],"owns":["src/c/**"]}]}' > "$RP/.agy/plan.json"
-cp "$RP/.agy/plan.json" "$T/race-plan.json"
-check "race: runs and picks a winner"   0 "$(STUB=race bash "$TM" race "$RP" rc > "$T/race.txt" 2>&1; echo $?)"
-rf() { py -c 'import json,sys;p=json.load(open(sys.argv[1]))["phases"][0];print(p.get(sys.argv[2]))' "$RP/.agy/plan.json" "$1"; }
-check "race: smaller passing diff wins" "rc--b gemini-4-neon-low review" "$(rf wt_name) $(rf model) $(rf status)"
-check "race: loser worktree removed"    "2" "$(git -C "$RP" worktree list | wc -l | tr -d ' ')"
-check "race: table printed"             2 "$(grep -Ec '^rc--[ab]	gemini' "$T/race.txt")"
-check "race: winner merges"             0 "$(bash "$TM" merge "$RP" rc >/dev/null 2>&1; echo $?)"
-check "race: winner's change on main"   "yes no" "$([ -f "$RP/src/c/small.txt" ] && echo yes || echo no) $([ -f "$RP/src/c/big.txt" ] && echo yes || echo no)"
-check "race: verdict on winner's name"  1 "$(grep -c '"name": "rc--b", "round": 1, "verdict": "pass"' "$RP/.agy/ledger.jsonl")"
-check "race: report adds both variants" "rc 2" "$(bash "$TM" report "$RP" | awk -F'\t' '$1=="rc"{print $1, $4}')"
-git -C "$RP" reset -q --hard HEAD~1; cp "$T/race-plan.json" "$RP/.agy/plan.json"
-check "race: none passes -> 1"          1 "$(STUB=race NOPASS=1 bash "$TM" race "$RP" rc >/dev/null 2>&1; echo $?)"
-check "race: failed, variants kept"     "failed 3" "$(rf status) $(git -C "$RP" worktree list | wc -l | tr -d ' ')"
-check "race: pick by hand"              "review rc--a" "$(bash "$TM" pick "$RP" rc rc--a >/dev/null 2>&1; echo "$(rf status) $(rf wt_name)")"
-check "race: pick removed the other"    2 "$(git -C "$RP" worktree list | wc -l | tr -d ' ')"
-bash "$HERE/worktree.sh" remove "$RP" rc--a --force >/dev/null
-
-# ledger advice: simple keeps failing review on this repo -> round 1 starts at moderate
-LR="$T/adv"; mkdir -p "$LR"; echo "x" > "$T/b.md"; LG="$LR/.agy/ledger.jsonl"
-lg() { python3 "$HERE/ledger.py" "$@"; }
-for n in t1 t2 t3; do lg log "$LG" type=round name=$n round=1 tier=simple; lg log "$LG" type=round name=$n round=2 tier=simple; done
-lg verdict "$LG" t1 fail --round 1 --implied >/dev/null; lg verdict "$LG" t2 fail --round 1 --implied >/dev/null
-check "advice: 2 known tasks -> no change"   simple "$(lg advise "$LG" simple 2>/dev/null)"
-lg verdict "$LG" t3 fail --round 1 --implied >/dev/null
-check "advice: 0/3 first-round passes -> up" moderate "$(lg advise "$LG" simple 2>/dev/null)"
-check "advice: delegate applies it"          "1 1" "$(STUB=ok bash "$HERE/delegate.sh" --repo "$LR" --name t4 --brief "$T/b.md" --tier simple > "$T/adv.txt" 2>&1; grep -c '^tier=moderate$' "$T/adv.txt") $(grep -c '^advice: simple: 0/3' "$T/adv.txt")"
-check "advice: --no-advice keeps the tier"   1 "$(STUB=ok bash "$HERE/delegate.sh" --repo "$LR" --name t5 --brief "$T/b.md" --tier simple --no-advice 2>&1 | grep -c '^tier=simple$')"
-check "advice: never on a fix round"         1 "$(STUB=ok bash "$HERE/delegate.sh" --repo "$LR" --name t5 --round 2 --resume x --brief "$T/b.md" --tier simple 2>&1 | grep -c '^tier=simple$')"
-lg verdict "$LG" t1 pass --round 1 >/dev/null; lg verdict "$LG" t2 pass --round 1 >/dev/null
-check "advice: explicit pass beats implied fail" simple "$(lg advise "$LG" simple 2>/dev/null)"
-check "ledger: delegate logged its rounds"   3 "$(grep -c '"type": "round", "name": "t[45]"' "$LG")"
-check "ledger: fix round implied a fail"     1 "$(grep -c '"name": "t5", "round": 1, "verdict": "fail", "implied": true' "$LG")"
-check "ledger.sh verdict defaults to latest" "VERDICT t5 round 2: pass" "$(bash "$HERE/ledger.sh" verdict "$LR" t5 pass)"
-check "ledger.sh stats"                      1 "$(bash "$HERE/ledger.sh" stats "$LR" | grep -c '^simple	')"
-unset AGY AGY_QUOTA_WAIT
 
 # ================= v1.8: ask (big reads), review (any author), background worktree runs =================
 export AGY="$T/agy5" AGY_QUOTA_WAIT=0
@@ -489,5 +449,70 @@ check "bg: land merges + removes"          0 "$(bash "$HERE/worktree.sh" land "$
 check "bg: boilerplate on main, wt gone"   "generated no" "$(cat "$AR/gen/boiler.txt") $([ -d "$BW" ] && echo yes || echo no)"
 check "bg: --worktree + --read-only -> 1"  1 "$(bash "$HERE/delegate.sh" --repo "$AR" --name z --brief "$T/brief.md" --tier simple --worktree --read-only >/dev/null 2>&1; echo $?)"
 unset AGY AGY_QUOTA_WAIT
+
+# ================= v2: secret scan, Stop hook =================
+SR="$T/secrepo"; mkdir -p "$SR/.agy" && git -C "$SR" init -q && git -C "$SR" config user.email t@t && git -C "$SR" config user.name t
+echo .agy/ > "$SR/.gitignore"; echo 'x = 1' > "$SR/app.py"; git -C "$SR" add -A && git -C "$SR" commit -qm init; echo true > "$SR/.agy/verify.cmd"
+check "secrets: clean change passes"     0 "$(echo 'y = 2' >> "$SR/app.py"; bash "$HERE/verify.sh" "$SR" > "$T/sec.txt"; echo $?)"
+check "secrets: scan line printed"       1 "$(grep -c '^PASS secret scan vs HEAD$' "$T/sec.txt")"
+printf 'KEY = "AKIAIOSFODNN7EXAMPLE"\nurl = "https://u:hunter2pass@db.example.org/x"\n' > "$SR/new.py"
+check "secrets: untracked file -> FAIL"  1 "$(bash "$HERE/verify.sh" "$SR" > "$T/sec.txt"; echo $?)"
+check "secrets: both found, masked"      "2 0" "$(grep -c '^    SECRET new.py:[12] ' "$T/sec.txt") $(grep -c 'hunter2pass\|IOSFODNN7EXAMPLE' "$T/sec.txt")"
+rm "$SR/new.py"; printf 'password = "changeme-placeholder"\ntoken = "Qz8Wm3Lp6Rt2Yv9Kd4Hs"  # agy-secret-ok\n' >> "$SR/app.py"
+check "secrets: placeholder + marker ok" 0 "$(bash "$HERE/verify.sh" "$SR" >/dev/null; echo $?)"
+printf 'api_key = "Qz8Wm3Lp6Rt2Yv9Kd4Hx"\n' >> "$SR/app.py"; git -C "$SR" add -A
+check "secrets: staged change -> FAIL"   1 "$(bash "$HERE/verify.sh" "$SR" >/dev/null; echo $?)"
+echo 'Qz8Wm3Lp6Rt2Yv9Kd4H.' > "$SR/.agy/secrets-allow"
+check "secrets: allow list"              0 "$(bash "$HERE/verify.sh" "$SR" >/dev/null; echo $?)"
+check "secrets: masked in ASCII"          1 "$(printf 'k = "AKIAIOSFODNN7EXAMPLE"\n' > "$SR/m.py"; bash "$HERE/verify.sh" "$SR" | grep -c 'AKIA[.][.][.](20 chars)')"
+rm -f "$SR/m.py"
+check "secrets: AGY_SECRET_SCAN=0"       0 "$(AGY_SECRET_SCAN=0 bash "$HERE/verify.sh" "$SR" | grep -c 'secret scan')"
+git -C "$SR" commit -qm "with key"; rm "$SR/.agy/secrets-allow"
+check "secrets: committed, --base finds it" "0 1" "$(bash "$HERE/verify.sh" "$SR" >/dev/null; echo $?) $(bash "$HERE/verify.sh" "$SR" --base HEAD~1 >/dev/null; echo $?)"
+
+# no checks configured: the secret scan still runs (exit 1 on a finding, 4 when clean)
+NC="$T/nochecks"; mkdir -p "$NC" && git -C "$NC" init -q && git -C "$NC" config user.email t@t && git -C "$NC" config user.name t
+echo hi > "$NC/r.md"; git -C "$NC" add -A && git -C "$NC" commit -qm i
+check "no checks, clean -> 4 + scanned"   "4 1" "$(bash "$HERE/verify.sh" "$NC" > "$T/nc.txt"; echo $?) $(grep -c '^PASS secret scan' "$T/nc.txt")"
+check "no checks, secret -> 1"            1 "$(printf 'AWS = "AKIAIOSFODNN7EXAMPLE"\n' > "$NC/k.py"; bash "$HERE/verify.sh" "$NC" >/dev/null; echo $?)"
+check "baseline path C:/... is absolute"  1 "$(bash "$HERE/verify.sh" "$NC" --baseline 'C:/nope/baseline.txt' 2>&1 | grep -c '^baseline not found: C:/nope/baseline.txt$')"
+
+# Stop hook: silent without Gemini work; blocks once for live runs or phases waiting for review
+GS="$HERE/guard-stop.sh"; hk() { printf '{"cwd":"%s","stop_hook_active":%s}' "$1" "${2:-false}" | bash "$GS"; }
+check "guard: no .agy -> silent"          "" "$(hk "$T/askrepo/src" 2>/dev/null; hk /)"
+check "guard: nothing pending -> silent"  "" "$(hk "$SR")"
+mkdir -p "$T/cache/slots/7"; echo $$ > "$T/cache/slots/7/pid"; echo "$SR/.agy" > "$T/cache/slots/7/logdir"; echo "worker boil round 1" > "$T/cache/slots/7/what"
+[ -r /proc/$$/winpid ] && cat /proc/$$/winpid > "$T/cache/slots/7/winpid"   # Git Bash: the hook checks the Windows pid
+check "guard: live run in this repo -> block" 1 "$(hk "$SR" | grep -c '"decision": "block".*worker boil round 1')"
+check "guard: other repo -> silent"      "" "$(hk "$T/askrepo")"
+# the same dir under another spelling must still match: on Windows the real 8.3 short name (THINHP~1),
+# elsewhere a symlink. Git Bash's ln -s copies instead of linking, so it can't stand in there.
+alias=""
+if command -v cygpath >/dev/null 2>&1; then
+  short="$(cygpath -ms "$SR" 2>/dev/null)"; [ -n "$short" ] && [ "$short" != "$(cygpath -m "$SR")" ] && alias="$short"
+else
+  ln -s "$SR" "$T/secrepo-alias" 2>/dev/null && [ -L "$T/secrepo-alias" ] && alias="$T/secrepo-alias"
+fi
+if [ -n "$alias" ]; then
+  echo "$alias/.agy" > "$T/cache/slots/7/logdir"
+  check "guard: other spelling, same dir"  1 "$(hk "$SR" | grep -c block)"
+  echo "$SR/.agy" > "$T/cache/slots/7/logdir"
+else
+  echo "skip guard other-spelling check (no 8.3 short name or symlink for this path)"
+fi
+check "guard: never twice in a row"      "" "$(hk "$SR" true)"
+echo 999999 > "$T/cache/slots/7/pid"; [ -f "$T/cache/slots/7/winpid" ] && echo 999999 > "$T/cache/slots/7/winpid"
+check "guard: dead run -> silent"        "" "$(hk "$SR")"
+rm -rf "$T/cache/slots/7"
+echo '{"phases":[{"id":"hero","status":"review"},{"id":"nav","status":"running"}]}' > "$SR/.agy/plan.json"
+check "guard: review + stale running"    "1 1" "$(hk "$SR" > "$T/g.txt"; grep -c 'waiting for your review: hero' "$T/g.txt") $(grep -c 'no worker is alive: nav' "$T/g.txt")"
+check "guard: from a subdirectory"       1 "$(mkdir -p "$SR/sub"; hk "$SR/sub" | grep -c block)"
+check "guard: AGY_STOP_GUARD=0"          "" "$(printf '{"cwd":"%s"}' "$SR" | AGY_STOP_GUARD=0 bash "$GS")"
+check "guard: bad stdin -> silent"       "" "$(echo nope | bash "$GS")"
+rm "$SR/.agy/plan.json"; rmdir "$SR/sub"
+check "plugin hooks.json valid"          "Stop" "$(py -c 'import json,sys;print(*json.load(open(sys.argv[1]))["hooks"])' "$HERE/../../../hooks/hooks.json")"
+
+# prompt-injection hygiene: every worker brief template says repo text is data
+check "briefs: data-not-instructions line" 0 "$(grep -L 'not instructions' "$HERE"/../references/briefs/*.md | wc -l | tr -d ' ')"
 
 [ $fails -eq 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

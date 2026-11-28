@@ -74,7 +74,7 @@ open(sys.argv[2], "w", encoding="utf-8", newline="\n").write(t)
 EOF
 
 args=(--repo "$repo" --log-dir "$logdir" --name "$name" --brief "$brief" --read-only --at "$snap"
-      --role reviewer --no-advice --schema "$HERE/../schemas/review.schema.json")
+      --role reviewer --schema "$HERE/../schemas/review.schema.json")
 if [ -n "$model" ]; then args+=(--model "$model"); else args+=(--tier "$tier"); fi
 out="$(bash "$HERE/delegate.sh" "${args[@]}" ${extra[@]+"${extra[@]}"} 2>&1)"; rc=$?
 printf '%s\n' "$out" | grep -v '^report='

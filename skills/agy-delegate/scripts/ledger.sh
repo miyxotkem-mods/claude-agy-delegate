@@ -1,13 +1,9 @@
 #!/usr/bin/env bash
-# Ledger of rounds and review verdicts in REPO/.agy/ledger.jsonl. See ledger.py; `bash ledger.sh` lists commands.
-#   ledger.sh verdict REPO NAME pass|fail [--round N]
-#   ledger.sh stats   REPO
-#   ledger.sh advise  REPO TIER
+# Rounds logged in REPO/.agy/ledger.jsonl: tokens and time per tier, model and role. See ledger.py.
+#   ledger.sh stats REPO
 HERE="$(cd "$(dirname "$0")" && pwd)"
-cmd="${1:-}" repo="${2:-}"
-[ -n "$cmd" ] && [ -n "$repo" ] || { sed -n '2,5p' "$0" >&2; exit 1; }
-shift 2
+[ "${1:-}" = stats ] && [ -n "${2:-}" ] || { sed -n '2,3p' "$0" >&2; exit 1; }
 for p in python3 python; do
-  "$p" -c "" 2>/dev/null && PYTHONIOENCODING=utf-8 exec "$p" "$HERE/ledger.py" "$cmd" "$repo/.agy/ledger.jsonl" "$@"
+  "$p" -c "" 2>/dev/null && PYTHONIOENCODING=utf-8 exec "$p" "$HERE/ledger.py" stats "$2/.agy/ledger.jsonl"
 done
 echo "python is required" >&2; exit 1

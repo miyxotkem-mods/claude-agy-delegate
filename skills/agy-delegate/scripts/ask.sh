@@ -76,7 +76,7 @@ for k in ("QUESTION", "SOURCES", "REPO"):
 open(sys.argv[2], "w", encoding="utf-8", newline="\n").write(t)
 EOF
 
-args=(--repo "$repo" --log-dir "$logdir" --name "$name" --brief "$brief" --read-only --role asker --no-advice
+args=(--repo "$repo" --log-dir "$logdir" --name "$name" --brief "$brief" --read-only --role asker
       --schema "$HERE/../schemas/answer.schema.json")
 [ "$i" -gt 0 ] && args+=(--include "$stage")
 if [ -n "$model" ]; then args+=(--model "$model"); else args+=(--tier "$tier"); fi

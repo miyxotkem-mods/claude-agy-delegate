@@ -2,8 +2,8 @@
 # Run one agy round and print a compact, parseable summary.
 # Usage: delegate.sh --repo DIR --name NAME --brief FILE --tier scout|trivial|simple|moderate|complex|hard
 #                    [--model ID] [--resume CONVERSATION_ID] [--round N]
-#                    [--timeout 30m] [--edits-only] [--read-only [--at REV]] [--log-dir DIR] [--no-advice]
-#                    [--role worker|reviewer|asker]   (ledger: only worker rounds count in tier stats)
+#                    [--timeout 30m] [--edits-only] [--read-only [--at REV]] [--log-dir DIR]
+#                    [--role worker|reviewer|asker]   (ledger label)
 #                    [--worktree] [--include DIR]... [--schema FILE]
 # --worktree: run in a separate git worktree REPO.agy-wt/NAME (branch agy/NAME) branched from HEAD, so the
 #   worker never touches the files Claude is editing; prints worktree=<path>. Uncommitted changes in REPO are
@@ -11,12 +11,10 @@
 # --include DIR: extra directory the worker may read (repeatable), e.g. a copy of logs or docs.
 # --schema FILE: JSON schema for the structured report instead of schemas/report.schema.json.
 # Model: --model wins; else pick-model.sh picks the most fitting (model, effort) for --tier on this plan.
-# --read-only: scout/reviewer runs. The worker gets a throwaway worktree of HEAD (or --at REV), so the real
-#   checkout cannot change; any change it makes, there or in the real repo, is reported (exit 7).
+# --read-only: scout/reviewer runs. The worker gets a throwaway worktree of HEAD (or --at REV); any change it
+#   makes there is reported (exit 7). The real checkout is not compared: other workers may be editing it.
 #   Its report summary is saved as LOG_DIR/map-NAME.md (the scout's map, used by team.sh context packs).
-# Ledger: every round is appended to LOG_DIR/ledger.jsonl (see ledger.py). A round > 1 records that the
-#   previous round failed review. On round 1, a tier that keeps failing review on this repo starts one tier
-#   higher (prints tier=… and a note); --no-advice or --model turns that off.
+# Ledger: every round is appended to LOG_DIR/ledger.jsonl (model, tier, tokens, seconds); ledger.sh stats.
 # Prints base=<sha> (HEAD before the run). Commits the worker makes on the same branch are undone with
 #   git reset --soft <base>, so everything it did shows in `git diff <base>` / `git status`.
 # Claude's control files (.agy/verify*.cmd, setup.cmd, this brief) are copied before the run and restored
@@ -34,7 +32,7 @@ AGY="${AGY:-agy}"                      # override for tests
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCHEMA="$HERE/../schemas/report.schema.json"
 
-repo="" name="" brief="" tier="" resume="" round=1 tmo="30m" mode=() model="" logdir="" ro="" at="" advice=1 role=worker
+repo="" name="" brief="" tier="" resume="" round=1 tmo="30m" mode=() model="" logdir="" ro="" at="" role=worker
 use_wt="" incl=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -58,7 +56,6 @@ while [ $# -gt 0 ]; do
     --worktree) use_wt=1; shift ;;
     --include) [ -d "$2" ] || { echo "include dir not found: $2" >&2; exit 1; }; incl+=(--add-dir "$(cd "$2" && pwd)"); shift 2 ;;
     --schema) [ -f "$2" ] || { echo "schema not found: $2" >&2; exit 1; }; SCHEMA="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; shift 2 ;;
-    --no-advice) advice=""; shift ;;
     *) echo "unknown arg: $1" >&2; exit 1 ;;
   esac
 done
@@ -95,13 +92,6 @@ logdir="${logdir:-$repo/.agy}"
 mkdir -p "$logdir"
 logdir="$(cd "$logdir" && pwd)"
 ledger="$logdir/ledger.jsonl"
-# a fix round means Claude's review failed the previous one
-[ "$round" -gt 1 ] && PYTHONIOENCODING=utf-8 "$PY" "$HERE/ledger.py" verdict "$ledger" "$name" fail --round $((round - 1)) --implied >/dev/null 2>&1
-if [ -n "$tier" ] && [ -n "$advice" ] && [ -z "$model" ] && [ "$round" -eq 1 ]; then
-  t2="$(PYTHONIOENCODING=utf-8 "$PY" "$HERE/ledger.py" advise "$ledger" "$tier" 2>"$logdir/.advice.$$")" && [ -n "$t2" ] && [ "$t2" != "$tier" ] && {
-    echo "advice: $(cat "$logdir/.advice.$$")"; tier="$t2"; }
-  rm -f "$logdir/.advice.$$"
-fi
 [ -n "$tier" ] && echo "tier=$tier"
 
 picked=""
@@ -137,7 +127,6 @@ ctl_list() { for d in "$repo/.agy" "$logdir"; do ls "$d"/verify*.cmd "$d"/setup.
 ctl_list > "$snap/before.list"
 { cat "$snap/before.list"; echo "$brief"; } | sort -u | { i=0; while IFS= read -r f; do
   i=$((i+1)); cp -p "$f" "$snap/f$i" && printf '%s\t%s\n' "$i" "$f"; done; } > "$snap/manifest"
-plan=""; for d in "$logdir" "$repo/.agy"; do [ -f "$d/plan.json" ] && { plan="$d/plan.json"; cp -p "$plan" "$snap/plan.json"; break; }; done
 tree0="$(tree_state "$repo")"
 
 # --read-only: the worker gets a throwaway detached worktree of HEAD, so it cannot change the real checkout.
@@ -165,7 +154,14 @@ acquire_slot() {
   while :; do
     for i in $(seq 1 "$max_workers"); do
       d="$slots_dir/$i"
-      if mkdir "$d" 2>/dev/null; then echo $$ > "$d/pid"; slot="$d"; return 0; fi
+      if mkdir "$d" 2>/dev/null; then
+        echo $$ > "$d/pid"; slot="$d"
+        # for the Stop hook: which repo's .agy this run reports to, and what it is
+        { command -v cygpath >/dev/null 2>&1 && cygpath -ml "$logdir" || printf '%s\n' "$logdir"; } > "$d/logdir"   # long name, not 8.3
+        printf '%s %s round %s\n' "$role" "$name" "$round" > "$d/what"
+        [ -r "/proc/$$/winpid" ] && cat "/proc/$$/winpid" > "$d/winpid" 2>/dev/null   # Git Bash: Windows pid
+        return 0
+      fi
       p="$(cat "$d/pid" 2>/dev/null)"
       if { [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; } ||
          { [ -z "$p" ] && [ -n "$(find "$d" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; then
@@ -239,13 +235,8 @@ while IFS= read -r f; do
     verify.cmd|"verify-$name.cmd")
       mv -f "$f" "$f.rejected-$name-$round"
       echo "CONTROL_FILE_REJECTED: $f appeared during the run; moved to $f.rejected-$name-$round"; setg 6 ;;
-    *) echo "CONTROL_FILE_NEW: $f appeared during the run; keep it only if you wrote it" ;;
   esac
 done < <(ctl_list | comm -13 "$snap/before.list" -)
-if [ -n "$plan" ] && ! cmp -s "$snap/plan.json" "$plan" 2>/dev/null; then
-  echo "PLAN_CHANGED: $plan changed during the run (fine if you edited it yourself):"
-  diff -u "$snap/plan.json" "$plan" 2>/dev/null | tail -n +3 | head -30 | sed 's/^/    /'
-fi
 
 # worker commits: undo them with a soft reset (changes kept, staged; commits stay in the reflog)
 if [ -n "$base" ] && [ -z "$rwt" ]; then
@@ -264,10 +255,13 @@ fi
 
 if [ -n "$ro" ] && [ -n "$is_git" ]; then
   changed=""
-  [ "$tree0" != "$(tree_state "$repo")" ] && changed="$repo"
-  [ -n "$base" ] && [ "$(git -C "$repo" rev-parse -q --verify HEAD)" != "$base" ] && changed="$repo"
-  [ -n "$rwt" ] && { [ -n "$(git -C "$rwt" status --porcelain --untracked-files=all 2>/dev/null)" ] ||
-                     [ "$(git -C "$rwt" rev-parse HEAD 2>/dev/null)" != "$(git -C "$repo" rev-parse "$ro_rev^{commit}" 2>/dev/null)" ]; } && changed="${changed:-$rwt}"
+  if [ -n "$rwt" ]; then   # only the worker's own copy: the real checkout may be changing under other workers
+    { [ -n "$(git -C "$rwt" status --porcelain --untracked-files=all 2>/dev/null)" ] ||
+      [ "$(git -C "$rwt" rev-parse HEAD 2>/dev/null)" != "$(git -C "$repo" rev-parse "$ro_rev^{commit}" 2>/dev/null)" ]; } && changed="$rwt"
+  else                     # no throwaway copy could be made: fall back to comparing the real checkout
+    [ "$tree0" != "$(tree_state "$repo")" ] && changed="$repo"
+    [ -n "$base" ] && [ "$(git -C "$repo" rev-parse -q --verify HEAD)" != "$base" ] && changed="$repo"
+  fi
   if [ -n "$changed" ]; then
     echo "READ_ONLY_VIOLATION: the run changed files in $changed:"
     git -C "$changed" status --porcelain -- . ':!.agy' | head -20 | sed 's/^/    /'

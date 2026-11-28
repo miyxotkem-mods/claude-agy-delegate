@@ -16,7 +16,6 @@ Rules:
 - Rate the brief you are sending, not the user's whole request: a big task split into phases usually gives several `simple`/`moderate` phases.
 - When torn between two tiers, pick the lower one; escalating is cheap.
 - Same brief fails 2 review rounds → next round one tier up (same `--resume` ID, new `--tier`).
-- History: a tier whose first rounds passed review less than half the time on this repo (≥ 3 tasks with a verdict, `AGY_ADVICE_MIN`) starts one tier up automatically. Rate the brief honestly anyway; the advice corrects for this repo, not for you.
 - `hard` still failing after round 3 → stop and report instead.
 - Bug that must be reproduced first (flaky, race, perf) → at least `complex`.
 - `--model <id>` only when the user asks for a specific model.
