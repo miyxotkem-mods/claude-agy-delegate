@@ -73,10 +73,13 @@ shared and adapts at runtime, and every Windows fix so far touched shared code.
   `finished_reason: print_timeout` / `retryable: false`. Now surfaced as `error_class=` / `retryable=`.
 - An outer kill (`timeout -k`) ended agy cleanly with no leftover processes: now a backstop at
   `--timeout` + 2 min (`error_class=outer_timeout`).
-- `--sandbox` (re-run `--only E4` with native paths): the file outside the repo was written **with and without**
-  `--sandbox`, so it does not restrict file writes on Windows. Not used. The network check failed in both runs, so
-  it says nothing about network access.
-- On Windows agy runs shell commands in PowerShell: briefs should not assume bash syntax.
+- `--sandbox` restricts nothing observable on Windows: re-run with native paths, the worker wrote inside the
+  repo, wrote **outside** it and ran git, with or without `--sandbox`. Not used. (The network check could not
+  run: in PowerShell `curl` is `Invoke-WebRequest`.) So there is still no sandbox on Windows; the after-the-run
+  guards are the protection. Revisit if a later agy version documents what "terminal restrictions" means.
+- On Windows agy runs shell commands in PowerShell (`curl` there is `Invoke-WebRequest`, `>` writes UTF-16 by
+  default): briefs say what to run as intent or name the tool, not bash one-liners. Noted in references/outputs.md.
+- livetest 12/12 with the outer time limit in place (v2.2).
 
 ## v2.3: cleanup
 - Docs match the code again (this file's order, packaging, idea status; README safety note; plugin version).

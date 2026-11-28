@@ -35,3 +35,8 @@ Hydrogen-low on that plan).
   repo and of `agy-team` phases awaiting review. Deal with them or tell the user what is pending.
 - Secret scan false positive: add `agy-secret-ok` to the line or a regex to `.agy/secrets-allow`.
 - A brief needs a skill only Claude has → add `Read and follow: <absolute path>/SKILL.md` to it.
+- On Windows agy runs shell commands in PowerShell, not bash (`curl` is `Invoke-WebRequest` there). In briefs,
+  name the check to run (`pytest -q`, `npm test`) rather than bash one-liners with pipes or redirects.
+  `verify.sh` itself runs under bash, so `.agy/verify.cmd` keeps bash syntax.
+- `--mode plan` and `--sandbox` were probed and are not used: plan mode only writes a plan, and `--sandbox` did
+  not stop writes outside the repo on Windows (docs/ROADMAP.md, v2.2).
