@@ -50,6 +50,24 @@ Still open: `ask.sh` copies includes (fine for logs/docs, slow for huge trees: p
 
 Still open: no Windows backend (AppContainer / Windows Sandbox are heavy; WSL + bwrap is the practical route); the macOS `sandbox-exec` profile has not been run on a Mac yet; which dirs agy needs to write is a default guess (`AGY_SANDBOX_RW`) until a live run on each OS confirms it.
 
+## v2.2: what the agy probe showed (agy 1.5.18, Windows)
+`scripts/probe-agy.sh` measured agy before building on it:
+- `--mode plan` is a **planning** mode, not read-only: agy wrote an implementation plan and waited for approval
+  without reading the file it was asked to quote. Not usable for ask/review/scouts; the throwaway copy stays.
+- Prompt via stdin: `-p -` and a bare `--print` do not read stdin; only `--input-format stream-json` does, and it
+  forces `--output-format stream-json`. Deferred: briefs are short; revisit only if the argv limit bites.
+- `--print-timeout` works: agy stops the turn, kills its background tasks, and reports
+  `finished_reason: print_timeout` / `retryable: false`. Now surfaced as `error_class=` / `retryable=`.
+- An outer kill (`timeout -k`) ended agy cleanly with no leftover processes: now a backstop at
+  `--timeout` + 2 min (`error_class=outer_timeout`).
+- `--sandbox` restricts nothing observable on Windows: re-run with native paths, the worker wrote inside the
+  repo, wrote **outside** it and ran git, with or without `--sandbox`. Not used. (The network check could not
+  run: in PowerShell `curl` is `Invoke-WebRequest`.) So there is still no sandbox on Windows; the after-the-run
+  guards are the protection. Revisit if a later agy version documents what "terminal restrictions" means.
+- On Windows agy runs shell commands in PowerShell (`curl` there is `Invoke-WebRequest`, `>` writes UTF-16 by
+  default): briefs say what to run as intent or name the tool, not bash one-liners. Noted in references/outputs.md.
+- livetest 12/12 with the outer time limit in place (v2.2).
+
 ## v2.1 (done): trimmed by the field trial
 Field trial results: docs/FIELD-TRIAL.md. Kept: delegate, verify + secret scan, review.sh, `--worktree` helpers,
 ask.sh (with "grep first" guidance), team.sh as a separate `agy-team` skill, the ledger (stats only), Stop hook.

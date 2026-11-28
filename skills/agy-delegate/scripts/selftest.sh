@@ -143,6 +143,9 @@ case "$STUB" in
   newown)    echo true > .agy/verify-g.cmd; ok ;;
   newother)  echo true > .agy/verify-other.cmd; ok ;;
   plan)      echo '{"phases":[]}' > .agy/plan.json; ok ;;
+  ptimeout)  echo '{"conversation_id":"c","status":"ERROR","response":"still running","error":"print timeout after 15s","finished_reason":"print_timeout"}'
+             echo '{"status":"DEADLINE_EXCEEDED","retryable":false,"reason":"print_timeout"}' >&2; exit 3 ;;
+  hang)      sleep 30; ok ;;
   unknown)   m=""; while [ $# -gt 0 ]; do [ "$1" = --model ] && m="$2"; shift; done
              if [ "$m" = gemini-4-hydrogen-low ]; then touch "$GONE"; echo "Error: Unknown model '$m'" >&2; exit 1; fi; ok ;;
 esac
@@ -188,6 +191,11 @@ check "new verify-other.cmd -> no warning"   "0 0" "$(d3 newother) $(grep -c '^C
 echo '{"phases":[1]}' > "$R/.agy/plan.json"
 check "plan.json change: no false alarm"     "0 0" "$(d3 plan) $(grep -c '^PLAN_CHANGED' "$T/out3.txt")"
 clean
+# agy's own reason for a failed run is passed on; the outer time limit stops a hung agy
+check "error class from agy's json"          "2 1 1" "$(d3 ptimeout) $(grep -c '^error_class=print_timeout retryable=false$' "$T/out3.txt") $(grep -c '^agy_error=print timeout after 15s$' "$T/out3.txt")"
+t0=$SECONDS
+check "outer timeout stops a hung agy"       "2 1" "$(AGY_OUTER_GRACE=1 d3 hang --timeout 1s) $(grep -c '^error_class=outer_timeout$' "$T/out3.txt")"
+check "outer timeout is quick"               "yes" "$([ $((SECONDS - t0)) -lt 20 ] && echo yes || echo no)"
 # retired model with other error wording -> refresh and retry once
 check "retired model, other wording -> retry" "0 model=gemini-4-neon-low" "$(rm -rf "$T/cache"; GONE="$T/gone" d3 unknown) $(grep '^model=' "$T/out3.txt" | tail -1)"
 
