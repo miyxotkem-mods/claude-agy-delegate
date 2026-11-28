@@ -95,7 +95,8 @@ fail=0 known=0
 failed_before() { [ -n "$use_bl" ] && grep -qxF "FAIL	$1" "$use_bl"; }
 for c in "${cmds[@]}"; do
   if [ "$dry" = "--dry-run" ]; then echo "WOULD_RUN $c"; continue; fi
-  log="$(CI=1 ${lim[@]+"${lim[@]}"} bash -c "$c" 2>&1 </dev/null)"; rc=$?
+  # "$BASH", not bash: a native timer on Windows would find System32\bash.exe (WSL) before Git's bash
+  log="$(CI=1 ${lim[@]+"${lim[@]}"} "${BASH:-bash}" -c "$c" 2>&1 </dev/null)"; rc=$?
   [ $rc -eq 124 ] && [ ${#lim[@]} -gt 0 ] && log="$log
 TIMEOUT after $tmo (watch mode or a hang?)"
   [ -n "$save_bl" ] && { [ $rc -eq 0 ] && printf 'PASS\t%s\n' "$c" || printf 'FAIL\t%s\n' "$c"; } >> "$save_bl"

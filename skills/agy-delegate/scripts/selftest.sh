@@ -240,9 +240,9 @@ for run in 1 2 3; do
   rm -rf "$T/cache"
   for i in 1 2 3 4 5 6 7 8 9 10; do AGY="$T/agyslow" bash "$HERE/pick-model.sh" --tier moderate > "$T/par$i.txt" 2>/dev/null & done; wait
   [ "$(cat "$T"/par*.txt | grep -c '^gemini-4-neon-medium$')" = 10 ] &&
-  [ "$(grep -Ec $'^gemini-4-(neon-medium\tN*|hydrogen-low\tHN*)$' "$T/cache/models.txt")" = 2 ] &&
-  [ "$(wc -l < "$T/cache/models.txt" | tr -d ' ')" = 2 ] &&
-  [ "$(ls "$T/cache" | grep -vc '^models.txt$')" = 0 ] || pbad=$((pbad+1))
+  [ "$(grep -Ec $'^gemini-4-(neon-medium\tN*|hydrogen-low\tHN*)$' "$(ls "$T"/cache/models-*.txt)")" = 2 ] &&
+  [ "$(wc -l < "$(ls "$T"/cache/models-*.txt)" | tr -d ' ')" = 2 ] &&
+  [ "$(ls "$T/cache" | grep -Evc '^models-[0-9]+\.txt$')" = 0 ] || pbad=$((pbad+1))
 done
 check "parallel cache refresh: all picks ok, cache intact, no temp files (3 runs)" 0 "$pbad"
 

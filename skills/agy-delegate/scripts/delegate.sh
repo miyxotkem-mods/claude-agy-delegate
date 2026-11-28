@@ -201,7 +201,7 @@ run_agy
 model_re="${AGY_MODEL_ERROR_RE:-not recognized as a known model|unknown model|invalid model|model[^.]*(not found|not available|unsupported|retired)}"
 if [ $rc -ne 0 ] && [ -n "$picked" ] && grep -Eiq "$model_re" "$err" "$out" 2>/dev/null; then
   echo "note: $model is no longer on this plan, refreshing the model list" >&2
-  rm -f "${AGY_DELEGATE_CACHE:-$HOME/.cache/agy-delegate}/models.txt"
+  rm -f "${AGY_DELEGATE_CACHE:-$HOME/.cache/agy-delegate}"/models*.txt
   pick
   echo "model=$model"
   run_agy
@@ -277,15 +277,20 @@ if [ -n "$ro" ] && [ -n "$is_git" ]; then
 fi
 
 # the worker may cite throwaway-copy paths in any spelling (/tmp/…, C:/…, C:\…): map them all to the repo
-rwt_alts="$rwt"
-command -v cygpath >/dev/null 2>&1 && [ -n "$rwt" ] && rwt_alts="$rwt
-$(cygpath -m "$rwt")
-$(cygpath -w "$rwt")"
+# Passed in a file: Git Bash rewrites /… values of env vars and arguments for native programs like python.
+pathmap="$snap/pathmap"
+{ printf '%s\n' "$repo"
+  if [ -n "$rwt" ]; then
+    printf '%s\n' "$rwt"
+    if command -v cygpath >/dev/null 2>&1; then
+      for o in -m -w -ml -wl; do cygpath $o "$rwt"; done   # C:/…, C:\…, and long names (not 8.3) of both
+    fi
+  fi; } > "$pathmap"
 # Windows consoles default to cp1252; reports often contain non-ASCII (e.g. Vietnamese)
-RWT_ALTS="$rwt_alts" PYTHONIOENCODING=utf-8 "$PY" - "$out" "$rc" "$err" "$SCHEMA" "$guard" "$rwt" "$repo" \
+PATHMAP="$pathmap" PYTHONIOENCODING=utf-8 "$PY" - "$out" "$rc" "$err" "$SCHEMA" "$guard" "$rwt" "$repo" \
   "$HERE" "$ledger" "$name" "$round" "$tier" "$model" "$ro" "$logdir" "$role" <<'EOF'
 import json, os, sys
-sys.stdout.reconfigure(newline="\n") if hasattr(sys.stdout, "reconfigure") else None  # Windows: no CRLF on pipes
+[s.reconfigure(newline="\n") for s in (sys.stdout, sys.stderr) if hasattr(s, "reconfigure")]  # Windows: no CRLF on pipes
 out, rc, err, schema_path, guard = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], int(sys.argv[5])
 rwt, repo, here, ledger_path, name, rnd, tier, model, ro, logdir, role = sys.argv[6:17]
 sys.path.insert(0, here)
@@ -339,8 +344,10 @@ if bad:
     print(str(d.get("response") or "")[-1500:])
     done(3)
 rep = json.dumps(s, ensure_ascii=False)
-for alt in sorted({a for a in os.environ.get("RWT_ALTS", "").splitlines() if a}, key=len, reverse=True):
-    rep = rep.replace(json.dumps(alt)[1:-1], json.dumps(repo)[1:-1])  # paths in the throwaway copy -> real repo
+pm = open(os.environ["PATHMAP"], encoding="utf-8").read().splitlines()
+repo_as_given, alts = pm[0], {a for a in pm[1:] if a}
+for alt in sorted(alts, key=len, reverse=True):  # paths in the throwaway copy -> real repo, as the caller spelled it
+    rep = rep.replace(json.dumps(alt)[1:-1], json.dumps(repo_as_given)[1:-1])
 print("report=" + rep)
 row["report_status"] = s.get("status") or s.get("verdict") or s.get("confidence")
 if ro and role == "worker" and s.get("summary"):  # scout map, for team.sh context packs

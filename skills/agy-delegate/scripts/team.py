@@ -24,7 +24,7 @@ Exit: 0 ok · 1 usage/plan error · 5 merge conflict · 9 phase edited files out
 import json, os, re, shutil, subprocess, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ledger
-sys.stdout.reconfigure(newline="\n") if hasattr(sys.stdout, "reconfigure") else None  # Windows: no CRLF on pipes
+[s.reconfigure(newline="\n") for s in (sys.stdout, sys.stderr) if hasattr(s, "reconfigure")]  # Windows: no CRLF on pipes
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TIERS = {"scout", "trivial", "simple", "moderate", "complex", "hard", "claude"}

@@ -42,7 +42,7 @@ PY=""; for p in python3 python; do "$p" -c "" 2>/dev/null && { PY="$p"; break; }
 
 # stage outside material as a copy; keep a map copy -> original for the answer
 stage="$logdir/.ask-$name"; rm -rf "$stage"; mkdir -p "$stage"
-trap 'rm -rf "$stage"' EXIT
+trap 'rm -rf "$stage" "$stage.map"' EXIT
 sources="" maplines="" i=0 kb=0
 for src in ${incl[@]+"${incl[@]}"}; do
   [ -e "$src" ] || { echo "include not found: $src" >&2; exit 1; }
@@ -59,10 +59,9 @@ for src in ${incl[@]+"${incl[@]}"}; do
 - $(native "$dst")  (copy of $(native "$abs"); cite it as $(native "$abs"))"
   maplines="$maplines$dst	$abs
 "
-  if command -v cygpath >/dev/null 2>&1; then   # Windows: the worker sees C:/… or C:\… spellings
-    maplines="$maplines$(cygpath -m "$dst")	$abs
-$(cygpath -w "$dst")	$abs
-"
+  if command -v cygpath >/dev/null 2>&1; then   # Windows: C:/…, C:\…, and long names (not 8.3) of both
+    for o in -m -w -ml -wl; do maplines="$maplines$(cygpath $o "$dst")	$abs
+"; done
   fi
 done
 [ -n "$sources" ] || sources="
@@ -86,11 +85,13 @@ printf '%s\n' "$out" | grep -v '^report='
 report="$(printf '%s\n' "$out" | sed -n 's/^report=//p' | tail -1)"
 [ -n "$report" ] || exit $rc
 
-MAPLINES="$maplines" PYTHONIOENCODING=utf-8 "$PY" - "$report" "$logdir/$name.md" "$q" <<'EOF'
+# via a file: Git Bash rewrites /… env values and arguments for native programs
+printf '%s' "$maplines" > "$stage.map"
+MAPFILE="$stage.map" PYTHONIOENCODING=utf-8 "$PY" - "$report" "$logdir/$name.md" "$q" <<'EOF'
 import json, os, sys
-sys.stdout.reconfigure(newline="\n") if hasattr(sys.stdout, "reconfigure") else None  # Windows: no CRLF on pipes
+[s.reconfigure(newline="\n") for s in (sys.stdout, sys.stderr) if hasattr(s, "reconfigure")]  # Windows: no CRLF on pipes
 r, path, q = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]
-pairs = [l.split("\t") for l in os.environ["MAPLINES"].splitlines() if "\t" in l]
+pairs = [l.split("\t") for l in open(os.environ["MAPFILE"], encoding="utf-8").read().splitlines() if "\t" in l]
 pairs.sort(key=lambda p: len(p[0]), reverse=True)  # longest spelling first
 def orig(s):
     for dst, src in pairs:

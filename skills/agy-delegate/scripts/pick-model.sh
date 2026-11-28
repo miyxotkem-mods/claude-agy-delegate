@@ -24,7 +24,9 @@ for p in python3 python; do "$p" -c "" 2>/dev/null && { PY="$p"; break; }; done
 [ -n "$PY" ] || { echo "python is required" >&2; exit 1; }
 
 cache_dir="${AGY_DELEGATE_CACHE:-$HOME/.cache/agy-delegate}"
-cache="$cache_dir/models.txt"
+# one cache per agy binary, so a test stub can never overwrite the real agy's model list
+agy_id="$(command -v "$AGY" 2>/dev/null || printf '%s' "$AGY")"
+cache="$cache_dir/models-$(printf '%s' "$agy_id" | cksum | cut -d' ' -f1).txt"
 mkdir -p "$cache_dir"
 # refresh the cached `agy models` listing after an hour (the call takes seconds)
 if [ ! -s "$cache" ] || [ -n "$(find "$cache" -mmin +60 2>/dev/null)" ]; then
@@ -36,7 +38,7 @@ fi
 
 PYTHONIOENCODING=utf-8 "$PY" - "$cache" "$HERE/../config/models.json" "$tier" "$list" <<'EOF'
 import json, os, sys
-sys.stdout.reconfigure(newline="\n") if hasattr(sys.stdout, "reconfigure") else None  # Windows: no CRLF on pipes
+[s.reconfigure(newline="\n") for s in (sys.stdout, sys.stderr) if hasattr(s, "reconfigure")]  # Windows: no CRLF on pipes
 cache, cfg_path, tier, list_only = sys.argv[1:5]
 LEVELS = ["low", "medium", "high", "xhigh", "max"]
 

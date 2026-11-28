@@ -83,7 +83,7 @@ report="$(printf '%s\n' "$out" | sed -n 's/^report=//p' | tail -1)"
 
 PYTHONIOENCODING=utf-8 "$PY" - "$report" "$logdir/$name.md" "$base" "$focus" <<'EOF'
 import json, sys
-sys.stdout.reconfigure(newline="\n") if hasattr(sys.stdout, "reconfigure") else None  # Windows: no CRLF on pipes
+[s.reconfigure(newline="\n") for s in (sys.stdout, sys.stderr) if hasattr(s, "reconfigure")]  # Windows: no CRLF on pipes
 r, path, base, focus = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
 order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 fs = sorted(r["findings"], key=lambda f: (order.get(f["severity"], 9), f.get("file", "")))

@@ -12,7 +12,7 @@ Advice: a tier whose first rounds passed review less than half the time (at leas
 default 3) starts one tier up, repeated while the next tier is just as bad; never above hard, never for scout.
 """
 import json, os, sys, time
-sys.stdout.reconfigure(newline="\n") if hasattr(sys.stdout, "reconfigure") else None  # Windows: no CRLF on pipes
+[s.reconfigure(newline="\n") for s in (sys.stdout, sys.stderr) if hasattr(s, "reconfigure")]  # Windows: no CRLF on pipes
 
 TIERS = ["trivial", "simple", "moderate", "complex", "hard"]
 
