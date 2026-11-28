@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 # Detect and run the project's checks; Claude's independent verdict, not Gemini's.
-# Usage: verify.sh REPO [--dry-run] [--phase NAME] [--save-baseline FILE | --baseline FILE]
+# Usage: verify.sh REPO [--dry-run] [--phase NAME] [--save-baseline FILE | --baseline FILE] [--base REV]
 # Commands come from .agy/verify-NAME.cmd (with --phase), else .agy/verify.cmd (one per line), else auto-detected.
 # In a phase worktree these files are read from the main checkout (.agy/ is gitignored).
 # Each command runs with CI=1 (no watch mode / prompts) and a time limit: AGY_VERIFY_TIMEOUT (default 20m).
 # --save-baseline FILE records PASS/FAIL per command (run it on the base commit, before workers start).
 # --baseline FILE: a command that also failed in FILE is reported KNOWN_FAIL and does not fail the run;
 #   one that passed there and fails now is a FAIL. Granularity is per command, not per test case.
+# In a git repo it also scans the change for secrets (secrets.py on `git diff --base` (default HEAD) plus
+#   untracked files; gitleaks too if installed). A finding is a FAIL. AGY_SECRET_SCAN=0 turns it off.
 # Exit: 0 all pass · 1 something failed · 4 nothing to run
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 repo="${1:?usage: verify.sh REPO [--dry-run] [--phase NAME] [--save-baseline FILE | --baseline FILE]}"; shift
-dry="" phase="" save_bl="" use_bl=""
+dry="" phase="" save_bl="" use_bl="" sbase="HEAD"
 abspath() { case "$1" in /*) echo "$1" ;; *) echo "$PWD/$1" ;; esac; }
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -20,6 +22,7 @@ while [ $# -gt 0 ]; do
     --phase) phase="${2:?--phase needs a name}"; shift 2 ;;
     --save-baseline) save_bl="$(abspath "${2:?--save-baseline needs a file}")"; shift 2 ;;
     --baseline) use_bl="$(abspath "${2:?--baseline needs a file}")"; shift 2 ;;
+    --base) sbase="${2:?--base needs a revision}"; shift 2 ;;
     *) echo "unknown arg: $1" >&2; exit 1 ;;
   esac
 done
@@ -75,6 +78,8 @@ if [ ${#cmds[@]} -eq 0 ]; then
   echo "NOTHING_TO_RUN: add commands to $repo/.agy/verify.cmd"
   exit 4
 fi
+scan=""
+[ "${AGY_SECRET_SCAN:-1}" != 0 ] && [ -n "$PY" ] && git rev-parse --git-dir >/dev/null 2>&1 && scan=1
 
 tmo="${AGY_VERIFY_TIMEOUT:-20m}"
 # time limit: GNU timeout, gtimeout (Homebrew coreutils on macOS), else the bundled python runner
@@ -112,6 +117,20 @@ TIMEOUT after $tmo (watch mode or a hang?)"
     printf '%s\n' "$log" | tail -n 40 | sed 's/^/    /'
   fi
 done
+if [ -n "$scan" ]; then
+  if [ "$dry" = "--dry-run" ]; then echo "WOULD_RUN secret scan vs $sbase"
+  else
+    slog="$("$PY" "$HERE/secrets.py" . --base "$sbase" 2>&1)"; src=$?
+    if command -v gitleaks >/dev/null 2>&1; then   # extra rules; v8.19+ reads a diff on stdin
+      glog="$(git diff "$sbase" | gitleaks stdin --no-banner --redact 2>&1)"; grc=$?
+      [ $grc -eq 1 ] && { src=1; slog="$slog
+gitleaks:
+$glog"; }
+    fi
+    if [ $src -eq 0 ]; then echo "PASS secret scan vs $sbase"
+    else fail=1; echo "FAIL secret scan vs $sbase"; printf '%s\n' "$slog" | tail -n 30 | sed 's/^/    /'; fi
+  fi
+fi
 [ "$dry" = "--dry-run" ] && exit 0
 [ $known -gt 0 ] && echo "note: $known command(s) failed on the baseline too and were not counted; check they did not get worse"
 [ -n "$save_bl" ] && echo "baseline saved: $save_bl"

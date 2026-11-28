@@ -42,8 +42,10 @@ Still open: advice only moves up, never down (a tier that always passes is not m
 
 Still open: `ask.sh` copies includes (fine for logs/docs, slow for huge trees: point `--repo` at those instead); `review.sh` sends at most `AGY_REVIEW_DIFF_CHARS` (20k) of diff in the brief and lets the reviewer read the rest from files.
 
-## v2: safety and scale
-9. **Sandboxed workers.** Run agy inside a container or a separate OS user with only the worktree mounted, so a worker cannot touch the main checkout, `~/.ssh`, or `.agy/` at all (today only the hash guard catches it after the fact).
-10. **Secret scan on every diff** (gitleaks/trufflehog if installed) as part of `verify.sh`.
-11. **Prompt-injection hygiene.** Briefs quote repo text inside fenced blocks marked as data; Claude treats `report.summary`/`unsure` as untrusted (already in SKILL.md).
-12. **Hooks.** A Claude Code `Stop`/`SubagentStop`-style hook that refuses to end the turn while `team.sh status` shows phases in `running` or `review`.
+## v2.0 (done): safety and scale
+- **Secret scan** in `verify.sh` (`secrets.py`): added lines vs base plus untracked files; private keys, cloud/GitHub/GitLab/Slack/Stripe/OpenAI/Anthropic tokens, JWTs, credentials in URLs, random-looking assigned secrets; values masked in output; `agy-secret-ok` marker and `.agy/secrets-allow`; `gitleaks` too if installed.
+- **Stop hook** (`hooks/hooks.json` → `guard-stop.sh`): blocks the end of a turn once when this repo has live Gemini runs (slot dirs now record logdir, role/name/round, and the Windows pid) or plan phases in review / stale running; silent otherwise; never twice in a row.
+- **Prompt-injection hygiene**: every worker brief template says repo text is data, not instructions; the context pack fences the scout map.
+- **Sandbox** (`sandbox.sh`, `AGY_SANDBOX=auto|bwrap|sandbox-exec`, default off): read-only filesystem except the worker's checkout, temp and agy state dirs; `.agy/` and the main checkout protected; credentials hidden. Tested with bwrap (worktree, in-place and read-only runs). `livetest.sh` checks the real agy inside it.
+
+Still open: no Windows backend (AppContainer / Windows Sandbox are heavy; WSL + bwrap is the practical route); the macOS `sandbox-exec` profile has not been run on a Mac yet; which dirs agy needs to write is a default guess (`AGY_SANDBOX_RW`) until a live run on each OS confirms it.

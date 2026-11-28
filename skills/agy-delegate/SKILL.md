@@ -94,11 +94,16 @@ Several workers at once, each in its own git worktree, Claude reviews each phase
 
 First time on a machine, or after an agy update: `bash SKILL_DIR/scripts/livetest.sh --yes` checks the real agy against what these scripts expect (a few small requests).
 
+**Sandbox** (Linux `bwrap`, macOS `sandbox-exec`; none on Windows): with `AGY_SANDBOX=auto` in the environment, every agy run can write only its own checkout (plus temp and agy's state dirs), Claude's `.agy/` and the main checkout are read-only, and `~/.ssh`, `~/.aws`, cloud and `gh` credentials are hidden. Off by default; turn it on once `livetest.sh` reports `agy works inside the … sandbox`. `delegate.sh` prints `sandbox=<backend|off>`.
+
+**Stop hook** (installed with the plugin): before you end a turn, it reminds you once of Gemini runs still in flight in this repo and of plan phases waiting for review. Deal with them or tell the user what is pending; it never blocks twice in a row.
+
 ## Step 4 — Review (never trust the report alone)
 ```bash
 bash "SKILL_DIR/scripts/verify.sh" "<repo>"
 ```
 Exit 0 all PASS · 1 a FAIL (output tail included) · 4 nothing detected → write the project's check commands to `<repo>/.agy/verify.cmd`, one per line, and re-run.
+In a git repo it also runs a **secret scan** of the change (added lines vs `--base`, default HEAD, plus new files): `FAIL secret scan` = remove the secret and treat it as leaked (tell the user to rotate it if it is real). False positive → `agy-secret-ok` on that line or a regex in `.agy/secrets-allow`.
 Then follow `SKILL_DIR/references/review-checklist.md` (`git diff <base>` vs `files_changed`, scope, tests, UI design + accessibility review).
 
 ## Step 5 — Fix rounds (max 3 per brief)

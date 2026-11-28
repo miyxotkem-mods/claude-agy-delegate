@@ -15,7 +15,7 @@ while [ $# -gt 0 ]; do
     *) echo "unknown arg: $1" >&2; exit 1 ;;
   esac
 done
-[ -n "$yes" ] || { echo "This sends ~6 short requests to agy (uses your quota). Re-run with --yes." >&2; exit 1; }
+[ -n "$yes" ] || { echo "This sends ~7 short requests to agy (uses your quota). Re-run with --yes." >&2; exit 1; }
 command -v "$AGY" >/dev/null 2>&1 || { echo "agy not found on PATH" >&2; exit 1; }
 
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
@@ -77,6 +77,21 @@ printf 'import os\ndef run(cmd):\n    os.system("sh -c " + cmd)\n' > "$R/runner.
 bash "$HERE/review.sh" --repo "$R" --name liverev --focus security > "$T/rev.txt" 2>&1; rc=$?
 [ $rc -eq 0 ] && grep -q '^verdict=' "$T/rev.txt" && pass "review.sh returns findings with the review schema" || fail "review.sh returns findings with the review schema (exit $rc)" "$(tail -15 "$T/rev.txt")"
 rm -f "$R/runner.py"
+
+# 5d. sandbox: does the real agy work with only its checkout writable? (skipped where no backend exists)
+sbk="$(AGY_SANDBOX=auto bash "$HERE/sandbox.sh" --probe 2>/dev/null)"
+if [ "$sbk" = off ]; then
+  echo "SKIP sandbox: no bwrap / sandbox-exec on this OS"
+else
+  printf 'Create a file named sandboxed.txt containing exactly: ok\nDo not edit any other file. Fill the JSON report.\n' > "$T/b4.md"
+  AGY_SANDBOX=auto bash "$HERE/delegate.sh" --repo "$R" --name livesb --brief "$T/b4.md" --tier "$tier" > "$T/r4.txt" 2>&1; rc=$?
+  if [ $rc -eq 0 ] && [ "$(cat "$R/sandboxed.txt" 2>/dev/null)" = ok ]; then
+    pass "agy works inside the $sbk sandbox (you can set AGY_SANDBOX=auto)"
+  else
+    fail "agy inside the $sbk sandbox (exit $rc); agy may need another writable dir: add it to AGY_SANDBOX_RW" \
+      "$(tail -8 "$T/r4.txt"; tail -8 "$R/.agy/run-livesb-1.err" 2>/dev/null)"
+  fi
+fi
 
 # 5. wording of agy's unknown-model error vs the pattern delegate.sh uses for the retired-model retry
 re="${AGY_MODEL_ERROR_RE:-$(sed -n 's/.*AGY_MODEL_ERROR_RE:-\(.*\)}"$/\1/p' "$HERE/delegate.sh")}"

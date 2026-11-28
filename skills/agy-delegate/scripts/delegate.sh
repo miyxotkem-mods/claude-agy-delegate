@@ -10,6 +10,8 @@
 #   not in that copy. Land it after review: worktree.sh land REPO NAME "message". Fix rounds reuse it.
 # --include DIR: extra directory the worker may read (repeatable), e.g. a copy of logs or docs.
 # --schema FILE: JSON schema for the structured report instead of schemas/report.schema.json.
+# AGY_SANDBOX=auto|bwrap|sandbox-exec runs agy in sandbox.sh: it can write only its working dir (and temp/
+#   agy state dirs), Claude's .agy/ and the main checkout are read-only, ~/.ssh & co are hidden. Default off.
 # Model: --model wins; else pick-model.sh picks the most fitting (model, effort) for --tier on this plan.
 # --read-only: scout/reviewer runs. The worker gets a throwaway worktree of HEAD (or --at REV), so the real
 #   checkout cannot change; any change it makes, there or in the real repo, is reported (exit 7).
@@ -165,7 +167,14 @@ acquire_slot() {
   while :; do
     for i in $(seq 1 "$max_workers"); do
       d="$slots_dir/$i"
-      if mkdir "$d" 2>/dev/null; then echo $$ > "$d/pid"; slot="$d"; return 0; fi
+      if mkdir "$d" 2>/dev/null; then
+        echo $$ > "$d/pid"; slot="$d"
+        # for the Stop hook: which repo's .agy this run reports to, and what it is
+        { command -v cygpath >/dev/null 2>&1 && cygpath -m "$logdir" || printf '%s\n' "$logdir"; } > "$d/logdir"
+        printf '%s %s round %s\n' "$role" "$name" "$round" > "$d/what"
+        [ -r "/proc/$$/winpid" ] && cat "/proc/$$/winpid" > "$d/winpid" 2>/dev/null   # Git Bash: Windows pid
+        return 0
+      fi
       p="$(cat "$d/pid" 2>/dev/null)"
       if { [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; } ||
          { [ -z "$p" ] && [ -n "$(find "$d" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; then
@@ -185,12 +194,24 @@ acquire_slot() {
 acquire_slot || { echo "AGY_FAILED no free worker slot after ${AGY_SLOT_WAIT:-3600}s (AGY_MAX_WORKERS=$max_workers)"; exit 2; }
 tree0w="$(tree_state "$workdir")"; head0w="$(git -C "$workdir" rev-parse -q --verify HEAD 2>/dev/null)"
 
+# sandbox: decided once per run; the worker may write its working dir only
+sbx=()
+sb="$(AGY_SANDBOX="${AGY_SANDBOX:-off}" bash "$HERE/sandbox.sh" --probe)" || { echo "AGY_FAILED sandbox: AGY_SANDBOX=${AGY_SANDBOX:-} unavailable ($sb)"; exit 2; }
+if [ "$sb" != off ]; then
+  sbx=(bash "$HERE/sandbox.sh" --write "$workdir" --protect "$logdir")
+  [ -d "$repo/.agy" ] && sbx+=(--protect "$repo/.agy")
+  [ -n "${main_repo:-}" ] && sbx+=(--protect "$main_repo")
+  [ "$workdir" != "$repo" ] && sbx+=(--protect "$repo")
+  sbx+=(--)
+fi
+echo "sandbox=$sb"
+
 run_agy() {
   # shortcut: brief goes in argv, Windows caps a command line at ~32k chars; switch to --input-format stream-json if briefs grow that big
   args=(-p "$(cat "$brief")" --model "$model" --output-format json
         --json-schema "$SCHEMA" --print-timeout "$tmo" --add-dir "$workdir" ${incl[@]+"${incl[@]}"} ${mode[@]+"${mode[@]}"})
   [ -n "$resume" ] && args=(-r "$resume" "${args[@]}")
-  (cd "$workdir" && "$AGY" "${args[@]}") > "$out" 2> "$err"
+  (cd "$workdir" && ${sbx[@]+"${sbx[@]}"} "$AGY" "${args[@]}") > "$out" 2> "$err"
   rc=$?
 }
 run_agy

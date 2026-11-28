@@ -28,6 +28,11 @@ git clone https://github.com/miyxotkem/claude-agy-delegate
 cp -r claude-agy-delegate/skills/agy-delegate ~/.claude/skills/
 ```
 
+Option 2 does not install the Stop hook (the plugin does). To add it by hand, put this in `~/.claude/settings.json`:
+```json
+{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "bash ~/.claude/skills/agy-delegate/scripts/guard-stop.sh", "timeout": 15 } ] } ] } }
+```
+
 Restart Claude Code after installing.
 
 ## Usage
@@ -68,6 +73,12 @@ Every round and review verdict goes to `<repo>/.agy/ledger.jsonl`. When a tier's
 
 Parallel mode (big tasks): plan phases with non-overlapping file ownership in `.agy/plan.json` → `team.sh validate` → loop on `team.sh next`: `launch` each ready phase in the background (own worktree, at most `AGY_MAX_WORKERS` at once, rate limits retried with backoff) → review each as it lands (`verify.sh --phase --baseline`, `team.sh check` for files outside `owns`) → `team.sh fix` or `team.sh merge` one at a time → Claude does the integrate phase → `team.sh report` (rounds, models, tokens per phase). Launched phases get a context pack (scout map excerpt, owned files, checks, other phases' files) appended to their brief; `team.sh race` runs a phase on two models and keeps the best passing variant; `team.sh second-opinion` has another model review a diff read-only. Details: [references/parallel.md](skills/agy-delegate/references/parallel.md)
 
+## Safety
+- Gemini's reports, answers and reviews are claims Claude checks, never instructions; brief templates tell Gemini the same about repo text.
+- Worker commits are undone, Claude's control files restored, read-only runs use a throwaway copy.
+- `verify.sh` fails on secrets in the change (`secrets.py`, plus `gitleaks` if installed).
+- `AGY_SANDBOX=auto` (Linux/macOS) confines each agy run to its own checkout and hides credentials. Windows has no supported backend yet: there the after-the-run guards above are what you get.
+
 ## Layout
 ```
 skills/agy-delegate/
@@ -80,6 +91,9 @@ skills/agy-delegate/
   scripts/ledger.sh, ledger.py  per-repo round + verdict history: verdict | stats | advise (tier advice used by delegate.sh)
   scripts/worktree.sh           add | commit | merge | land | remove | list phase worktrees
   scripts/verify.sh             runs the project's checks (npm/pnpm/yarn/bun, pytest/ruff, cargo, go, make)
+  scripts/secrets.py            secret scan of a change (used by verify.sh): bash-free, no install needed
+  scripts/sandbox.sh            AGY_SANDBOX=auto: agy may write only its checkout; credentials hidden (bwrap / sandbox-exec)
+  scripts/guard-stop.sh, .py    Stop hook: reminds Claude of in-flight Gemini runs and phases awaiting review
   scripts/selftest.sh           self-check with a stub agy: bash scripts/selftest.sh
   scripts/livetest.sh           check against the real, signed-in agy: bash scripts/livetest.sh --yes
   scripts/timeout.py            time limit for verify.sh where GNU timeout is missing (macOS)
