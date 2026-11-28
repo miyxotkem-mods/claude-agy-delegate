@@ -205,6 +205,20 @@ for tm in auto python; do
   t0=$SECONDS; r=$(AGY_VERIFY_TIMER=$tm AGY_VERIFY_TIMEOUT=1s bash "$HERE/verify.sh" "$T/slow" 2>&1); rc=$?
   check "verify timer=$tm kills the process group" "1 fast TIMEOUT" "$rc $([ $((SECONDS - t0)) -lt 6 ] && echo fast || echo slow) $(printf '%s' "$r" | grep -o 'TIMEOUT' | head -1)"
 done
+# timeout.py's Windows path, simulated: os.name nt, no signal.SIGKILL, fake MSYS ps/kill and taskkill.
+# Not on Windows itself: there the real timer=python check above covers it (and System32 taskkill wins).
+if ! command -v cygpath >/dev/null 2>&1; then
+W2="$T/winsim"; mkdir -p "$W2/bin"
+printf '#!/bin/sh\necho $$ > %s/pid; sleep 6 & sleep 6\n' "$W2" > "$W2/bin/bash.exe"
+printf '#!/bin/sh\necho "  PID PPID PGID WINPID TTY UID STIME COMMAND"; echo "I 945 1 945 $(cat %s/pid) ? 1 1:00 /usr/bin/bash"\n' "$W2" > "$W2/bin/ps.exe"
+printf '#!/bin/sh\necho "kill $*" >> %s/log\n' "$W2" > "$W2/bin/kill.exe"
+printf '#!/bin/sh\np=$(cat %s/pid); pkill -P $p 2>/dev/null; kill $p 2>/dev/null\n' "$W2" > "$W2/bin/taskkill"
+chmod +x "$W2"/bin/*
+printf 'import re, shutil, subprocess, runpy, os, signal, sys\nos.name = "nt"\ndel signal.SIGKILL\nsys.argv = ["timeout.py"] + sys.argv[1:]\nrunpy.run_path(%s, run_name="__main__")\n' "'$HERE/timeout.py'" > "$W2/run.py"
+t0=$SECONDS; wrc=$(PATH="$W2/bin:$PATH" python3 "$W2/run.py" 1s "$W2/bin/bash.exe" >/dev/null 2>&1; echo $?)
+check "timeout.py windows path: 124, fast"   "124 fast" "$wrc $([ $((SECONDS - t0)) -lt 5 ] && echo fast || echo slow)"
+check "timeout.py windows path: group TERM+KILL" "kill -TERM -- -945|kill -KILL -- -945" "$(paste -sd'|' "$W2/log")"
+fi
 check "timeout.py passes exit code"   3 "$(python3 "$HERE/timeout.py" 5s bash -c 'exit 3'; echo $?)"
 check "timeout.py bad duration -> 1"  1 "$(python3 "$HERE/timeout.py" 5x true 2>/dev/null; echo $?)"
 printf 'sleep 5\n' > "$T/slow/.agy/verify.cmd"

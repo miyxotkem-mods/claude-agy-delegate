@@ -12,7 +12,7 @@ def seconds(v):
 _pgid = []  # remembered: by the second (KILL) pass the shell itself is gone and ps can't map it any more
 
 
-def msys_group_kill(p, sig):
+def msys_group_kill(p, name):
     """Git Bash / MSYS2 on Windows: the shell's children (fork emulation) are not its children in the
     Windows process tree, so taskkill /T misses them, but they share its MSYS process group. Find that group
     with MSYS's own `ps -W` and signal it with MSYS's `kill`, like GNU timeout does. True if it worked."""
@@ -21,7 +21,6 @@ def msys_group_kill(p, sig):
     ps, kl = os.path.join(tools, "ps.exe"), os.path.join(tools, "kill.exe")
     if not (os.path.isfile(ps) and os.path.isfile(kl)):
         return False
-    name = "TERM" if sig == signal.SIGTERM else "KILL"
     if _pgid:
         return subprocess.run([kl, f"-{name}", "--", f"-{_pgid[0]}"], stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL).returncode == 0
@@ -42,17 +41,18 @@ def msys_group_kill(p, sig):
     return False
 
 
-def kill(p, sig):
+def kill(p, name):
+    """name: "TERM" or "KILL" (Windows' signal module has no SIGKILL, so no signal constants here)."""
     try:
         if os.name == "nt":
-            msys_group_kill(p, sig)
+            msys_group_kill(p, name)
             # native children, and anything the group kill missed: kill the Windows process tree
             r = subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            if r.returncode != 0:
-                p.kill()
+            if r.returncode != 0 and p.poll() is None:
+                p.kill()  # TerminateProcess on Windows
         else:
-            os.killpg(p.pid, sig)
+            os.killpg(p.pid, getattr(signal, "SIG" + name))
     except (ProcessLookupError, PermissionError, OSError):
         pass
 
@@ -64,15 +64,15 @@ p = subprocess.Popen(sys.argv[2:], start_new_session=(os.name != "nt"), creation
 try:
     sys.exit(p.wait(timeout=limit))
 except subprocess.TimeoutExpired:
-    kill(p, signal.SIGTERM)
+    kill(p, "TERM")
     try:
         p.wait(timeout=10)
         if os.name == "nt":
-            kill(p, signal.SIGKILL)  # MSYS group members that ignored TERM still hold the output pipe
+            kill(p, "KILL")  # MSYS group members that ignored TERM still hold the output pipe
     except subprocess.TimeoutExpired:
-        kill(p, signal.SIGKILL)
+        kill(p, "KILL")
         p.wait()
     sys.exit(124)
 except KeyboardInterrupt:
-    kill(p, signal.SIGTERM)
+    kill(p, "TERM")
     sys.exit(130)
