@@ -516,6 +516,9 @@ mkdir -p "$T/cache/slots/7"; echo $$ > "$T/cache/slots/7/pid"; echo "$SR/.agy" >
 [ -r /proc/$$/winpid ] && cat /proc/$$/winpid > "$T/cache/slots/7/winpid"   # Git Bash: the hook checks the Windows pid
 check "guard: live run in this repo -> block" 1 "$(hk "$SR" | grep -c '"decision": "block".*worker boil round 1')"
 check "guard: other repo -> silent"      "" "$(hk "$T/askrepo")"
+ln -s "$SR" "$T/secrepo-alias"; echo "$T/secrepo-alias/.agy" > "$T/cache/slots/7/logdir"   # another spelling of the same dir (like Windows 8.3 names)
+check "guard: other spelling, same dir"  1 "$(hk "$SR" | grep -c block)"
+echo "$SR/.agy" > "$T/cache/slots/7/logdir"
 check "guard: never twice in a row"      "" "$(hk "$SR" true)"
 echo 999999 > "$T/cache/slots/7/pid"; [ -f "$T/cache/slots/7/winpid" ] && echo 999999 > "$T/cache/slots/7/winpid"
 check "guard: dead run -> silent"        "" "$(hk "$SR")"

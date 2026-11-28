@@ -30,6 +30,17 @@ def alive(slot):
         return False
 
 
+def native(path):
+    """Git Bash on Windows may hand out /c/… or /tmp/… paths; native Python and git need C:/…."""
+    if os.name == "nt" and path and path.startswith("/"):
+        try:
+            return subprocess.run(["cygpath", "-ml", path], text=True, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL).stdout.strip() or path
+        except OSError:
+            pass
+    return path
+
+
 def main_repo(cwd):
     def git(*a):
         r = subprocess.run(["git", "-C", cwd, *a], text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -39,7 +50,8 @@ def main_repo(cwd):
 
 
 def same(a, b):
-    n = lambda p: os.path.normcase(os.path.normpath(os.path.abspath(p)))
+    # realpath also expands Windows 8.3 short names (THINHP~1 -> Thinh Phat), so both spellings match
+    n = lambda p: os.path.normcase(os.path.realpath(native(p)))
     return n(a) == n(b)
 
 
@@ -52,7 +64,7 @@ def main():
         hook = {}
     if hook.get("stop_hook_active"):
         return
-    cwd = hook.get("cwd") or os.getcwd()
+    cwd = native(hook.get("cwd") or os.getcwd())
     repo = main_repo(cwd)
     if not repo:
         return

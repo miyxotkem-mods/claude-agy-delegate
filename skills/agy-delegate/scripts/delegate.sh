@@ -170,7 +170,7 @@ acquire_slot() {
       if mkdir "$d" 2>/dev/null; then
         echo $$ > "$d/pid"; slot="$d"
         # for the Stop hook: which repo's .agy this run reports to, and what it is
-        { command -v cygpath >/dev/null 2>&1 && cygpath -m "$logdir" || printf '%s\n' "$logdir"; } > "$d/logdir"
+        { command -v cygpath >/dev/null 2>&1 && cygpath -ml "$logdir" || printf '%s\n' "$logdir"; } > "$d/logdir"   # long name, not 8.3
         printf '%s %s round %s\n' "$role" "$name" "$round" > "$d/what"
         [ -r "/proc/$$/winpid" ] && cat "/proc/$$/winpid" > "$d/winpid" 2>/dev/null   # Git Bash: Windows pid
         return 0
