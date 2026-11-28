@@ -24,6 +24,7 @@ Exit: 0 ok · 1 usage/plan error · 5 merge conflict · 9 phase edited files out
 import json, os, re, shutil, subprocess, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ledger
+sys.stdout.reconfigure(newline="\n") if hasattr(sys.stdout, "reconfigure") else None  # Windows: no CRLF on pipes
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TIERS = {"scout", "trivial", "simple", "moderate", "complex", "hard", "claude"}
@@ -83,7 +84,7 @@ class Plan:
             d = self.load()
             res = fn(d)
             tmp = f"{self.path}.{os.getpid()}.tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
+            with open(tmp, "w", encoding="utf-8", newline="\n") as f:
                 json.dump(d, f, indent=2, ensure_ascii=False)
                 f.write("\n")
             os.replace(tmp, self.path)
@@ -273,11 +274,22 @@ def git(wt, *a, env=None):
     return r.stdout
 
 
+def native(path):
+    """Git Bash on Windows hands out /c/… or /tmp/… paths; native Python and git need C:/…."""
+    if os.name == "nt" and path and path.startswith("/"):
+        try:
+            return subprocess.run(["cygpath", "-m", path], text=True, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL).stdout.strip() or path
+        except OSError:
+            pass
+    return path
+
+
 def add_worktree(plan, wt_name):
     rc, out, err = sh("worktree.sh", "add", plan.repo, wt_name)
     if rc != 0:
         die(f"worktree add failed for {wt_name}:\n{err}{out}")
-    return out.strip().splitlines()[-1]
+    return native(out.strip().splitlines()[-1])
 
 
 def start_delegate(args, env=None, prefix=""):
@@ -404,7 +416,7 @@ def context_pack(plan, d, p, brief):
     if others:
         out += ["", "## Owned by other phases: do not edit"] + [f"- {o}" for o in others]
     path = os.path.join(plan.dir, f"brief-{p['id']}.pack.md")
-    with open(path, "w", encoding="utf-8") as f:
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(out) + "\n")
     return path
 
@@ -528,7 +540,7 @@ def phase_base(plan, p, wt):
 
 
 def ownership(plan, p, wt=None, base=None):
-    wt = wt or p.get("worktree")
+    wt = native(wt or p.get("worktree"))
     if not wt or not os.path.isdir(wt):
         return None, f"{p['id']} has no worktree (scout or not launched)"
     files = changed_files(wt, base or phase_base(plan, p, wt))
@@ -567,7 +579,7 @@ def cmd_merge(plan, args):
         for f in bad:
             print(f"    {f}")
         sys.exit(9)
-    if git(p["worktree"], "status", "--porcelain").strip():
+    if git(native(p["worktree"]), "status", "--porcelain").strip():
         rc, out, err = sh("worktree.sh", "commit", plan.repo, wt_name, msg or f"Phase {pid}: {p.get('result') or 'done'}")
         if rc != 0:
             die(f"commit failed:\n{err}{out}")
@@ -644,7 +656,7 @@ def cmd_second_opinion(plan, args):
     if len(rest) != 1:
         die("usage: team.sh second-opinion REPO ID [--tier T] [--focus bugs,security,refactor|all] [-- delegate args]")
     p = phase_of(plan.load(), rest[0])
-    pid, wt = p["id"], p.get("worktree")
+    pid, wt = p["id"], native(p.get("worktree"))
     if not wt or not os.path.isdir(wt):
         die(f"{pid} has no worktree to review")
     task = os.path.join(plan.dir, p.get("brief") or f"brief-{pid}.md")

@@ -2,6 +2,11 @@
 # Self-check for delegate.sh and verify.sh with a stub agy. Run: bash scripts/selftest.sh
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# Windows (Git Bash): no CRLF conversion in the scratch repos; python output without \r
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=false
+PYBIN="$(command -v python3 || command -v python)"
+py() { "$PYBIN" "$@" | tr -d '\r'; }
+python3() { "$PYBIN" "$@"; }
 T="$(mktemp -d)"; trap "[ -n \"${KEEP_T:-}\" ] || rm -rf \"$T\"" EXIT; [ -n "${KEEP_T:-}" ] && echo "kept: $T"
 fails=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1 (want $2, got $3)"; fails=$((fails+1)); fi; }
@@ -335,12 +340,12 @@ check "team: next is the scout"         "launch scout" "$(bash "$TM" next "$P")"
 check "team: claude phase can't launch" 1 "$(bash "$TM" launch "$P" integ >/dev/null 2>&1; echo $?)"
 check "team: deps not done -> refused"  1 "$(bash "$TM" launch "$P" pa >/dev/null 2>&1; echo $?)"
 check "team: launch scout"              0 "$(bash "$TM" launch "$P" scout >/dev/null 2>&1; echo $?)"
-check "team: scout -> review"           "review" "$(python3 -c 'import json,sys;print([p for p in json.load(open(sys.argv[1]))["phases"] if p["id"]=="scout"][0]["status"])' "$P/.agy/plan.json")"
+check "team: scout -> review"           "review" "$(py -c 'import json,sys;print([p for p in json.load(open(sys.argv[1]))["phases"] if p["id"]=="scout"][0]["status"])' "$P/.agy/plan.json")"
 bash "$TM" set "$P" scout status=done >/dev/null
 check "team: next respects max workers" "launch pa" "$(AGY_MAX_WORKERS=1 bash "$TM" next "$P")"
 check "team: next lists both phases"    "launch pa|launch pb" "$(bash "$TM" next "$P" | paste -sd'|')"
 bash "$TM" launch "$P" pa >/dev/null 2>&1 & bash "$TM" launch "$P" pb >/dev/null 2>&1 & wait
-check "team: both phases in review"     "review review" "$(python3 -c 'import json,sys;d={p["id"]:p for p in json.load(open(sys.argv[1]))["phases"]};print(d["pa"]["status"],d["pb"]["status"])' "$P/.agy/plan.json")"
+check "team: both phases in review"     "review review" "$(py -c 'import json,sys;d={p["id"]:p for p in json.load(open(sys.argv[1]))["phases"]};print(d["pa"]["status"],d["pb"]["status"])' "$P/.agy/plan.json")"
 check "team: pa stays in its owns"      0 "$(bash "$TM" check "$P" pa >/dev/null; echo $?)"
 # v1.7 context pack: scout map saved, pack built for pa and sent to agy
 check "pack: scout map saved"           1 "$(grep -c 'the A module' "$P/.agy/map-scout.md")"
@@ -352,7 +357,7 @@ check "pack: checks listed"             1 "$(grep -c 'test -f src/a/x.txt' "$PK"
 check "pack: other owners listed"       "1 1" "$(grep -c '^- src/b  (pb)$' "$PK") $(grep -c '^- shared.txt  (integ)$' "$PK")"
 check "pack: agy got the pack"          1 "$(grep -c 'Context pack' "$PROMPTS/pa")"
 # v1.7 second opinion: read-only, sees uncommitted changes, other model, worktree untouched
-WPA="$(python3 -c 'import json,sys;print([p for p in json.load(open(sys.argv[1]))["phases"] if p["id"]=="pa"][0]["worktree"])' "$P/.agy/plan.json")"
+WPA="$(py -c 'import json,sys;print([p for p in json.load(open(sys.argv[1]))["phases"] if p["id"]=="pa"][0]["worktree"])' "$P/.agy/plan.json")"
 st0="$(git -C "$WPA" status --porcelain)"
 check "review: second opinion exit 0"   0 "$(bash "$TM" second-opinion "$P" pa > "$T/so.txt" 2>&1; echo $?)"
 check "review: saw the uncommitted edit" 1 "$(grep -c 'saw a2' "$P/.agy/review-pa.md")"
@@ -360,13 +365,13 @@ check "review: brief carried the diff"  1 "$(grep -c '^+a2$' "$P/.agy/review-pa.
 check "review: used a different model"  1 "$(grep -c '^model=gemini-4-neon-low$' "$T/so.txt")"
 check "review: worktree untouched"      "$st0" "$(git -C "$WPA" status --porcelain)"
 check "review: logged as reviewer"      1 "$(grep -c '"name": "review-pa", "round": 1, "tier": "simple", "model": "gemini-4-neon-low", "role": "reviewer"' "$P/.agy/ledger.jsonl")"
-check "review: phase still in review"   "review" "$(python3 -c 'import json,sys;print([p for p in json.load(open(sys.argv[1]))["phases"] if p["id"]=="pa"][0]["status"])' "$P/.agy/plan.json")"
+check "review: phase still in review"   "review" "$(py -c 'import json,sys;print([p for p in json.load(open(sys.argv[1]))["phases"] if p["id"]=="pa"][0]["status"])' "$P/.agy/plan.json")"
 check "team: pb edited shared.txt -> 9" 9 "$(bash "$TM" check "$P" pb >/dev/null; echo $?)"
 check "team: merge refuses pb -> 9"     9 "$(bash "$TM" merge "$P" pb >/dev/null 2>&1; echo $?)"
 check "team: fix needs the fix request" 1 "$(bash "$TM" fix "$P" pb >/dev/null 2>&1; echo $?)"
 echo "revert shared.txt" > "$P/.agy/fix-pb-1.md"
 check "team: fix round resumes"         0 "$(FIXED=1 bash "$TM" fix "$P" pb > "$T/fix.txt" 2>&1; echo $?)"
-check "team: fix used --resume, round 2" "2 cv-pb" "$(python3 -c 'import json,sys;d={p["id"]:p for p in json.load(open(sys.argv[1]))["phases"]};print(d["pb"]["round"],d["pb"]["conversation_id"])' "$P/.agy/plan.json")"
+check "team: fix used --resume, round 2" "2 cv-pb" "$(py -c 'import json,sys;d={p["id"]:p for p in json.load(open(sys.argv[1]))["phases"]};print(d["pb"]["round"],d["pb"]["conversation_id"])' "$P/.agy/plan.json")"
 check "team: pb back inside its owns"   0 "$(bash "$TM" check "$P" pb >/dev/null; echo $?)"
 check "team: merge pa"                  0 "$(bash "$TM" merge "$P" pa >/dev/null 2>&1; echo $?)"
 check "team: merge pb"                  0 "$(bash "$TM" merge "$P" pb >/dev/null 2>&1; echo $?)"
@@ -381,7 +386,7 @@ check "team: report counts pb rounds"   "pb 2 20" "$(bash "$TM" report "$P" | aw
 check "team: bad status rejected"       1 "$(bash "$TM" set "$P" pa status=bogus >/dev/null 2>&1; echo $?)"
 # 12 concurrent writers: the lock keeps every update
 for i in 1 2 3 4 5 6 7 8 9 10 11 12; do bash "$TM" set "$P" integ "k$i=$i" >/dev/null & done; wait
-check "team: concurrent set keeps all"  12 "$(python3 -c 'import json,sys;p=[p for p in json.load(open(sys.argv[1]))["phases"] if p["id"]=="integ"][0];print(sum(1 for k in p if k.startswith("k")))' "$P/.agy/plan.json")"
+check "team: concurrent set keeps all"  12 "$(py -c 'import json,sys;p=[p for p in json.load(open(sys.argv[1]))["phases"] if p["id"]=="integ"][0];print(sum(1 for k in p if k.startswith("k")))' "$P/.agy/plan.json")"
 unset AGY STUB AGY_QUOTA_WAIT PROMPTS
 
 # ================= v1.7: race, ledger-driven tier advice =================
@@ -392,7 +397,7 @@ mkdir -p "$RP/.agy"; echo "build c" > "$RP/.agy/brief-rc.md"; echo 'test -f src/
 echo '{"integration_branch":"main","phases":[{"id":"rc","tier":"simple","depends_on":[],"owns":["src/c/**"]}]}' > "$RP/.agy/plan.json"
 cp "$RP/.agy/plan.json" "$T/race-plan.json"
 check "race: runs and picks a winner"   0 "$(STUB=race bash "$TM" race "$RP" rc > "$T/race.txt" 2>&1; echo $?)"
-rf() { python3 -c 'import json,sys;p=json.load(open(sys.argv[1]))["phases"][0];print(p.get(sys.argv[2]))' "$RP/.agy/plan.json" "$1"; }
+rf() { py -c 'import json,sys;p=json.load(open(sys.argv[1]))["phases"][0];print(p.get(sys.argv[2]))' "$RP/.agy/plan.json" "$1"; }
 check "race: smaller passing diff wins" "rc--b gemini-4-neon-low review" "$(rf wt_name) $(rf model) $(rf status)"
 check "race: loser worktree removed"    "2" "$(git -C "$RP" worktree list | wc -l | tr -d ' ')"
 check "race: table printed"             2 "$(grep -Ec '^rc--[ab]	gemini' "$T/race.txt")"

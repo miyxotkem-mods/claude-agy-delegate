@@ -12,16 +12,22 @@ def seconds(v):
 def kill(p, sig):
     try:
         if os.name == "nt":
-            p.kill()
+            # Windows has no process groups to signal: kill the whole tree (bash -c and the test runner it
+            # started keep the output pipe open otherwise)
+            r = subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if r.returncode != 0:
+                p.kill()
         else:
             os.killpg(p.pid, sig)
-    except (ProcessLookupError, PermissionError):
+    except (ProcessLookupError, PermissionError, OSError):
         pass
 
 if len(sys.argv) < 3:
     sys.exit("usage: timeout.py DURATION CMD [ARGS...]")
 limit = seconds(sys.argv[1])
-p = subprocess.Popen(sys.argv[2:], start_new_session=(os.name != "nt"))
+flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if os.name == "nt" else 0
+p = subprocess.Popen(sys.argv[2:], start_new_session=(os.name != "nt"), creationflags=flags)
 try:
     sys.exit(p.wait(timeout=limit))
 except subprocess.TimeoutExpired:

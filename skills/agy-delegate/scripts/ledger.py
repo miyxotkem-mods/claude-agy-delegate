@@ -12,6 +12,7 @@ Advice: a tier whose first rounds passed review less than half the time (at leas
 default 3) starts one tier up, repeated while the next tier is just as bad; never above hard, never for scout.
 """
 import json, os, sys, time
+sys.stdout.reconfigure(newline="\n") if hasattr(sys.stdout, "reconfigure") else None  # Windows: no CRLF on pipes
 
 TIERS = ["trivial", "simple", "moderate", "complex", "hard"]
 
@@ -34,7 +35,7 @@ def read(path):
 def append(path, row):
     row = dict(row, ts=time.strftime("%Y-%m-%dT%H:%M:%S"))
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "a", encoding="utf-8") as f:  # one short write per row: safe enough for parallel appends
+    with open(path, "a", encoding="utf-8", newline="\n") as f:  # one short write per row: safe enough for parallel appends
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 

@@ -36,6 +36,7 @@ fi
 
 PYTHONIOENCODING=utf-8 "$PY" - "$cache" "$HERE/../config/models.json" "$tier" "$list" <<'EOF'
 import json, os, sys
+sys.stdout.reconfigure(newline="\n") if hasattr(sys.stdout, "reconfigure") else None  # Windows: no CRLF on pipes
 cache, cfg_path, tier, list_only = sys.argv[1:5]
 LEVELS = ["low", "medium", "high", "xhigh", "max"]
 

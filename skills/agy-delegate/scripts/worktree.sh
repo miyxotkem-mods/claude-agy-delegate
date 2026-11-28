@@ -14,6 +14,8 @@
 # output goes to REPO/.agy/setup-PHASE.log.
 # Exit: 0 ok · 1 usage/git error · 5 merge conflict (merge aborted, conflicting files printed)
 set -uo pipefail
+# Git Bash on Windows: print C:/… paths, which native tools (python, git, agy) and bash all understand
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
 
 cmd="${1:-}" repo="${2:-}" phase="${3:-}"
 [ -n "$cmd" ] && [ -n "$repo" ] || { sed -n '3,12p' "$0" >&2; exit 1; }
@@ -30,7 +32,7 @@ case "$cmd" in
   add)
     need_phase
     if [ -d "$wt" ] && [ "$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null)" = "$br" ]; then
-      echo "note: $wt already exists on $br, reusing it" >&2; echo "$wt"; exit 0
+      echo "note: $wt already exists on $br, reusing it" >&2; native "$wt"; exit 0
     fi
     [ -n "${AGY_WT_ALLOW_DIRTY:-}" ] || [ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ] || {
       echo "commit or stash changes in $repo first; workers branch from HEAD" >&2; exit 1; }
@@ -51,7 +53,7 @@ case "$cmd" in
           echo "setup failed in $wt: $line (log: $slog)" >&2; tail -n 20 "$slog" | sed 's/^/    /' >&2; exit 1; }
       done < "$repo/.agy/setup.cmd"
     fi
-    echo "$wt"
+    native "$wt"
     ;;
   commit)
     need_phase

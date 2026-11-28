@@ -11,6 +11,8 @@
 # Prints the answer, confidence, evidence (source + location) and gaps; saves them to LOG_DIR/ask-NAME.md.
 # Exit: delegate.sh's exit code (0 ok · 2 agy failed · 3 no valid answer · 7 the worker tried to edit).
 set -uo pipefail
+# Git Bash on Windows: print C:/… paths, which native tools (python, git, agy) and bash all understand
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
 repo="." q="" name="" tier="scout" model="" logdir="" incl=() extra=()
 while [ $# -gt 0 ]; do
@@ -54,9 +56,14 @@ for src in ${incl[@]+"${incl[@]}"}; do
   i=$((i + 1)); dst="$stage/$i-$(basename "$abs")"
   cp -R "$abs" "$dst" || { echo "could not copy $abs" >&2; exit 1; }
   sources="$sources
-- $dst  (copy of $abs; cite it as $abs)"
+- $(native "$dst")  (copy of $(native "$abs"); cite it as $(native "$abs"))"
   maplines="$maplines$dst	$abs
 "
+  if command -v cygpath >/dev/null 2>&1; then   # Windows: the worker sees C:/… or C:\… spellings
+    maplines="$maplines$(cygpath -m "$dst")	$abs
+$(cygpath -w "$dst")	$abs
+"
+  fi
 done
 [ -n "$sources" ] || sources="
 - (no extra material: the repo only)"
@@ -67,7 +74,7 @@ import os, sys
 t = open(sys.argv[1], encoding="utf-8").read()
 for k in ("QUESTION", "SOURCES", "REPO"):
     t = t.replace("{{%s}}" % k, os.environ[k].strip())
-open(sys.argv[2], "w", encoding="utf-8").write(t)
+open(sys.argv[2], "w", encoding="utf-8", newline="\n").write(t)
 EOF
 
 args=(--repo "$repo" --log-dir "$logdir" --name "$name" --brief "$brief" --read-only --role asker --no-advice
@@ -81,8 +88,10 @@ report="$(printf '%s\n' "$out" | sed -n 's/^report=//p' | tail -1)"
 
 MAPLINES="$maplines" PYTHONIOENCODING=utf-8 "$PY" - "$report" "$logdir/$name.md" "$q" <<'EOF'
 import json, os, sys
+sys.stdout.reconfigure(newline="\n") if hasattr(sys.stdout, "reconfigure") else None  # Windows: no CRLF on pipes
 r, path, q = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]
 pairs = [l.split("\t") for l in os.environ["MAPLINES"].splitlines() if "\t" in l]
+pairs.sort(key=lambda p: len(p[0]), reverse=True)  # longest spelling first
 def orig(s):
     for dst, src in pairs:
         s = s.replace(dst, src)
@@ -93,7 +102,7 @@ lines += [f"- {orig(e['source'])} @ {e.get('location', '')}" + (f" — \"{e['quo
 if r["gaps"]:
     lines += ["", "## Gaps (what it could not find or check)"] + [f"- {orig(g)}" for g in r["gaps"]]
 text = "\n".join(lines) + "\n"
-open(path, "w", encoding="utf-8").write(text)
+open(path, "w", encoding="utf-8", newline="\n").write(text)
 print("ANSWER")
 print(text)
 print(f"saved: {path}")

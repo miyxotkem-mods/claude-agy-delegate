@@ -70,7 +70,7 @@ import os, sys
 t = open(sys.argv[1], encoding="utf-8").read()
 for k in ("TASK", "OWNS", "STAT", "DIFF", "FOCUS"):
     t = t.replace("{{%s}}" % k, os.environ[k].strip())
-open(sys.argv[2], "w", encoding="utf-8").write(t)
+open(sys.argv[2], "w", encoding="utf-8", newline="\n").write(t)
 EOF
 
 args=(--repo "$repo" --log-dir "$logdir" --name "$name" --brief "$brief" --read-only --at "$snap"
@@ -83,6 +83,7 @@ report="$(printf '%s\n' "$out" | sed -n 's/^report=//p' | tail -1)"
 
 PYTHONIOENCODING=utf-8 "$PY" - "$report" "$logdir/$name.md" "$base" "$focus" <<'EOF'
 import json, sys
+sys.stdout.reconfigure(newline="\n") if hasattr(sys.stdout, "reconfigure") else None  # Windows: no CRLF on pipes
 r, path, base, focus = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
 order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 fs = sorted(r["findings"], key=lambda f: (order.get(f["severity"], 9), f.get("file", "")))
@@ -95,7 +96,7 @@ for f in fs:
 if not fs:
     lines.append("- no findings")
 text = "\n".join(lines) + "\n"
-open(path, "w", encoding="utf-8").write(text)
+open(path, "w", encoding="utf-8", newline="\n").write(text)
 counts = {k: sum(f["severity"] == k for f in fs) for k in order}
 print("REVIEW")
 print(text)

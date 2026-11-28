@@ -276,10 +276,16 @@ if [ -n "$ro" ] && [ -n "$is_git" ]; then
   fi
 fi
 
+# the worker may cite throwaway-copy paths in any spelling (/tmp/…, C:/…, C:\…): map them all to the repo
+rwt_alts="$rwt"
+command -v cygpath >/dev/null 2>&1 && [ -n "$rwt" ] && rwt_alts="$rwt
+$(cygpath -m "$rwt")
+$(cygpath -w "$rwt")"
 # Windows consoles default to cp1252; reports often contain non-ASCII (e.g. Vietnamese)
-PYTHONIOENCODING=utf-8 "$PY" - "$out" "$rc" "$err" "$SCHEMA" "$guard" "$rwt" "$repo" \
+RWT_ALTS="$rwt_alts" PYTHONIOENCODING=utf-8 "$PY" - "$out" "$rc" "$err" "$SCHEMA" "$guard" "$rwt" "$repo" \
   "$HERE" "$ledger" "$name" "$round" "$tier" "$model" "$ro" "$logdir" "$role" <<'EOF'
 import json, os, sys
+sys.stdout.reconfigure(newline="\n") if hasattr(sys.stdout, "reconfigure") else None  # Windows: no CRLF on pipes
 out, rc, err, schema_path, guard = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], int(sys.argv[5])
 rwt, repo, here, ledger_path, name, rnd, tier, model, ro, logdir, role = sys.argv[6:17]
 sys.path.insert(0, here)
@@ -333,11 +339,12 @@ if bad:
     print(str(d.get("response") or "")[-1500:])
     done(3)
 rep = json.dumps(s, ensure_ascii=False)
-if rwt: rep = rep.replace(json.dumps(rwt)[1:-1], json.dumps(repo)[1:-1])  # paths in the throwaway copy -> real repo
+for alt in sorted({a for a in os.environ.get("RWT_ALTS", "").splitlines() if a}, key=len, reverse=True):
+    rep = rep.replace(json.dumps(alt)[1:-1], json.dumps(repo)[1:-1])  # paths in the throwaway copy -> real repo
 print("report=" + rep)
 row["report_status"] = s.get("status") or s.get("verdict") or s.get("confidence")
 if ro and role == "worker" and s.get("summary"):  # scout map, for team.sh context packs
-    with open(os.path.join(logdir, f"map-{name}.md"), "w", encoding="utf-8") as f:
+    with open(os.path.join(logdir, f"map-{name}.md"), "w", encoding="utf-8", newline="\n") as f:
         f.write(json.loads(rep)["summary"].rstrip() + "\n")
 done(guard)
 EOF
