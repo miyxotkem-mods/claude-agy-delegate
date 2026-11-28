@@ -73,3 +73,27 @@ Do not change any code in the skill repo.
 | Stop hook | 104 | n/a (needs Claude Code) | not forgetting work |
 | sandbox.sh | 83 | no (no Windows backend) | Linux/macOS only |
 | timeout.py, Windows fixes | 78 | yes (selftest on Windows) | Windows / macOS |
+
+## Results: 2026-11-28 (Windows 11, agy 1.5.18; 8 agy requests, ~294k Gemini tokens)
+
+| Scenario | Worked | Tokens | Verdict | Why |
+|---|---|---|---|---|
+| S1 delegate | yes, 1 round | 31k | KEEP | passed first round; diff matched the report |
+| S2 ask (30k-line log) | right answer, false exit 7 | 29k | SIMPLIFY | correct, but 3 greps (~400 tokens) did the same |
+| S3 review | yes | 35k | KEEP | found both planted bugs (eval, off-by-one), no false positives |
+| S4 --worktree helper | yes | 32k | KEEP | no collision with a parallel edit; landed cleanly |
+| S5 team (2 phases) | yes | 82k | SIMPLIFY | ~15 commands vs ~6 for two S4-style runs |
+| S6 race | Windows bug | 84k | PARK | both variants the same algorithm; 2x cost, no gain |
+| S7 ledger / tier advice | yes | – | SIMPLIFY | per-model table useful; advice would never trigger |
+| S8 secret scan | yes | – | KEEP | caught the fake key; 0 false positives on ~3,000 real lines |
+| S9 Stop hook | not tested | – | – | plugin not installed |
+| S10 sandbox | off | – | PARK | no backend on Windows |
+
+Bugs found and fixed in v2.1: read-only runs flagged other workers' edits in the real checkout (false exit 7);
+`verify.sh` treated `C:/…` baseline paths as relative (race failed every variant on Windows); no secret scan
+when a repo had no checks; `team.sh validate` blocked phases overlapping an already-merged one; `PLAN_CHANGED`
+alarmed on team.sh's own writes; `…` in masked secrets printed as `�` on Windows.
+
+What changed: race/pick, tier advice and review verdicts, `sandbox.sh`, and the `PLAN_CHANGED` /
+`CONTROL_FILE_NEW` warnings were removed; team.sh moved to its own `agy-team` skill; the core SKILL.md went
+from ~125 to ~50 lines, with mode details in `references/modes.md` and exit codes in `references/outputs.md`.

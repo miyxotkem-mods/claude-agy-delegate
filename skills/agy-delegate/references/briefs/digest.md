@@ -6,7 +6,7 @@ they will read only your answer, so make it complete and point to where you foun
 {{QUESTION}}
 
 # Material
-- The codebase in {{REPO}} (your working directory is a copy of it)
+- The codebase: your working directory (a copy of the repo)
 {{SOURCES}}
 
 # Rules

@@ -68,7 +68,7 @@ def added_lines(repo, base):
 
 
 def mask(v):
-    return v[:4] + "…" + f"({len(v)} chars)" if len(v) > 8 else "…"
+    return v[:4] + "..." + f"({len(v)} chars)" if len(v) > 8 else "..."  # ASCII: Windows consoles
 
 
 def scan(repo, base):

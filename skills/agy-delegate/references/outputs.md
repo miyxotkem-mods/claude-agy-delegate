@@ -1,0 +1,34 @@
+# delegate.sh output lines and exit codes
+
+| Exit / line | Meaning | What to do |
+|---|---|---|
+| 0 | report received and schema-valid | review it (Step 4) |
+| 1 | usage error | fix the command |
+| 2, `AGY_FAILED` | agy failed or timed out | read `.agy/run-<name>-<n>.err` / `.json`, retry once, then tell the user |
+| 3, `NO_STRUCTURED_REPORT` | agy answered without a valid report | same as 2 |
+| 6, `CONTROL_FILES_RESTORED` | the worker edited/deleted `.agy/verify*.cmd`, `setup.cmd` or the brief; already restored | treat the round as suspect; say so in the fix request |
+| 6, `CONTROL_FILE_REJECTED` | a new `verify.cmd` / `verify-<name>.cmd` appeared; moved aside as `*.rejected-*` | same |
+| 7, `READ_ONLY_VIOLATION` | a `--read-only` run changed files in its throwaway copy | the real checkout is untouched; ignore its edits |
+| 8 | the worker rewrote history or switched branch; nothing undone | inspect `git reflog` first |
+| `HEAD_MOVED: worker committed` | its commits were undone with `git reset --soft <base>` | changes are staged; review as usual |
+| `QUOTA_EXHAUSTED` | still rate limited after the automatic retries | wait, run the round again |
+| `QUOTA_HIT` | rate limited after the worker had started editing | wait, resume with `--resume <conversation_id>` |
+| `note: … no longer on this plan` | the cached model was retired; list refreshed, retried once | nothing |
+
+Other lines: `model=`, `tier=`, `base=` (HEAD before the run), `worktree=` (with `--worktree`),
+`conversation_id=`, `agy_status=… turns=… seconds=… tokens=…`, `report={json}` (status, files_changed,
+commands_run, out_of_scope_edits, unsure, summary).
+
+Every round is logged to `.agy/ledger.jsonl`; `bash SKILL_DIR/scripts/ledger.sh stats "<repo>"` shows rounds,
+tokens and time per tier, model and role (the trial used it to see that Flash was slower and costlier than
+Hydrogen-low on that plan).
+
+## Setup and safety
+- First run on a machine, or after an agy update: `bash SKILL_DIR/scripts/livetest.sh --yes` (a few real
+  requests) checks agy against what these scripts expect.
+- Retune tiers in `~/.agy-delegate.json` (same shape as `config/models.json`).
+- Workers at once: `AGY_MAX_WORKERS` (default 3); rate limits are retried with backoff.
+- Stop hook (with the plugin): before a turn ends it reminds you once of Gemini runs still in flight in this
+  repo and of `agy-team` phases awaiting review. Deal with them or tell the user what is pending.
+- Secret scan false positive: add `agy-secret-ok` to the line or a regex to `.agy/secrets-allow`.
+- A brief needs a skill only Claude has → add `Read and follow: <absolute path>/SKILL.md` to it.

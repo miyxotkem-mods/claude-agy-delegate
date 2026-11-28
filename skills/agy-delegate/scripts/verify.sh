@@ -15,7 +15,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 
 repo="${1:?usage: verify.sh REPO [--dry-run] [--phase NAME] [--save-baseline FILE | --baseline FILE]}"; shift
 dry="" phase="" save_bl="" use_bl="" sbase="HEAD"
-abspath() { case "$1" in /*) echo "$1" ;; *) echo "$PWD/$1" ;; esac; }
+abspath() { case "$1" in /*|[A-Za-z]:[/\\]*) echo "$1" ;; *) echo "$PWD/$1" ;; esac; }   # C:/… is absolute too (Windows)
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) dry="--dry-run"; shift ;;
@@ -74,12 +74,11 @@ else
   if [ ${#cmds[@]} -eq 0 ] && [ -f Makefile ] && grep -Eq '^test:' Makefile; then cmds+=("make test"); fi
 fi
 
-if [ ${#cmds[@]} -eq 0 ]; then
-  echo "NOTHING_TO_RUN: add commands to $repo/.agy/verify.cmd"
-  exit 4
-fi
 scan=""
 [ "${AGY_SECRET_SCAN:-1}" != 0 ] && [ -n "$PY" ] && git rev-parse --git-dir >/dev/null 2>&1 && scan=1
+nothing=""
+[ ${#cmds[@]} -eq 0 ] && { echo "NOTHING_TO_RUN: add commands to $repo/.agy/verify.cmd"; nothing=1; }
+[ -n "$nothing" ] && [ -z "$scan" ] && exit 4   # the secret scan below still runs when there are no checks
 
 tmo="${AGY_VERIFY_TIMEOUT:-20m}"
 # time limit: GNU timeout, gtimeout (Homebrew coreutils on macOS), else the bundled python runner
@@ -98,7 +97,7 @@ esac
 fail=0 known=0
 [ -n "$save_bl" ] && [ -z "$dry" ] && { mkdir -p "$(dirname "$save_bl")"; : > "$save_bl"; }
 failed_before() { [ -n "$use_bl" ] && grep -qxF "FAIL	$1" "$use_bl"; }
-for c in "${cmds[@]}"; do
+for c in ${cmds[@]+"${cmds[@]}"}; do
   if [ "$dry" = "--dry-run" ]; then echo "WOULD_RUN $c"; continue; fi
   # "$BASH", not bash: a native timer on Windows would find System32\bash.exe (WSL) before Git's bash
   log="$(CI=1 ${lim[@]+"${lim[@]}"} "${BASH:-bash}" -c "$c" 2>&1 </dev/null)"; rc=$?
@@ -132,6 +131,7 @@ $glog"; }
   fi
 fi
 [ "$dry" = "--dry-run" ] && exit 0
+[ -n "$nothing" ] && { [ $fail -ne 0 ] && exit 1; exit 4; }
 [ $known -gt 0 ] && echo "note: $known command(s) failed on the baseline too and were not counted; check they did not get worse"
 [ -n "$save_bl" ] && echo "baseline saved: $save_bl"
 exit $fail

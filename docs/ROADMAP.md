@@ -50,7 +50,19 @@ Still open: `ask.sh` copies includes (fine for logs/docs, slow for huge trees: p
 
 Still open: no Windows backend (AppContainer / Windows Sandbox are heavy; WSL + bwrap is the practical route); the macOS `sandbox-exec` profile has not been run on a Mac yet; which dirs agy needs to write is a default guess (`AGY_SANDBOX_RW`) until a live run on each OS confirms it.
 
-## Decided: packaging (after the field trial)
+## v2.1 (done): trimmed by the field trial
+Field trial results: docs/FIELD-TRIAL.md. Kept: delegate, verify + secret scan, review.sh, `--worktree` helpers,
+ask.sh (with "grep first" guidance), team.sh as a separate `agy-team` skill, the ledger (stats only), Stop hook.
+Removed (code is in commit 9ba441a if ever needed): `team.sh race`/`pick` (two variants were the same algorithm
+at 2x cost), tier advice and review verdicts (would never trigger), `sandbox.sh` (no Windows backend), the
+`PLAN_CHANGED` / `CONTROL_FILE_NEW` warnings (noise). Six bugs from the trial fixed; core SKILL.md ~125 → ~50 lines.
+
+Next to test, now that `agy --help` (1.5.18) is known: `--sandbox` ("terminal restrictions") on every run, and
+`--mode plan` for read-only runs (ask, review, scouts), backed by the throwaway copy. Then the v2.1-quick-wins
+list below (outer timeout, error classes, prompt off argv). Also from the trial: on that plan Flash was slower
+and costlier than Hydrogen-low; consider reordering the trivial/scout tier lists once more data is in the ledger.
+
+## Decided: packaging (done in v2.1)
 Split by feature, not by OS: one repo, one plugin, several skills sharing `scripts/` (option A).
 - `agy-delegate` (core): delegate, verify, fix rounds, ask, review, `--worktree` helpers, secret scan, guards,
   Stop hook. Every OS. SKILL.md cut to ~50 lines; per-mode details move to `references/`, read on demand.

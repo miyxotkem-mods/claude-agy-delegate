@@ -2,7 +2,7 @@
 # Pick the most fitting (model, effort) for a task tier from what this account's plan offers.
 # Usage: pick-model.sh --tier scout|trivial|simple|moderate|complex|hard [--list]
 # Prints the model id on stdout and the reason on stderr.
-# AGY_PICK_EXCLUDE=id1,id2 skips those exact models (a second opinion / race wants a different model);
+# AGY_PICK_EXCLUDE=id1,id2 skips those exact models (a second opinion wants a different model);
 #   if nothing else fits, the excluded ones are used after all.
 # Exit: 0 ok · 1 usage · 2 no usable model / agy failed
 set -uo pipefail

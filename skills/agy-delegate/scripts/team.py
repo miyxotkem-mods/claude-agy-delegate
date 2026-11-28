@@ -11,15 +11,12 @@
   team.sh report   REPO                 rounds, models, tokens and time per phase, from .agy/ledger.jsonl
   team.sh second-opinion REPO ID [--tier T] [--focus F]   review.sh on the phase's worktree, on a different
                                         model than the worker; findings in .agy/review-ID.md. Claude decides.
-  team.sh race     REPO ID [--models M1,M2 | --tiers T1,T2]   run a pending phase on 2+ models in separate
-                                        worktrees; keeps the variant that passes verify + owns with the smallest diff
-  team.sh pick     REPO ID VARIANT      choose a race variant by hand (e.g. when none passed)
 
 launch builds a context pack: the brief + the scout map excerpt for the files this phase owns, the owned
 files, the checks it must pass, and the files other phases own (.agy/brief-ID.pack.md).
 
 Exit: 0 ok · 1 usage/plan error · 5 merge conflict · 9 phase edited files outside `owns`
-      launch/fix/race pass through delegate.sh's exit code (2, 3, 6, 7, 8).
+      launch/fix pass through delegate.sh's exit code (2, 3, 6, 7, 8).
 """
 import json, os, re, shutil, subprocess, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -48,7 +45,7 @@ class Plan:
         self.path = os.path.join(self.dir, "plan.json")
         self.lock = os.path.join(self.dir, "plan.lock")
         if not os.path.isfile(self.path):
-            die(f"no plan: {self.path} (write it first, see references/parallel.md)")
+            die(f"no plan: {self.path} (write it first, see the agy-team skill)")
 
     def load(self):
         try:
@@ -221,6 +218,8 @@ def validate(d):
             a, b = ph[i], ph[j]
             if a["id"] in anc[b["id"]] or b["id"] in anc[a["id"]]:
                 continue  # never run at the same time
+            if a.get("status") in COMPLETE or b.get("status") in COMPLETE:
+                continue  # a merged/done phase holds no files any more
             for ga, gb in owns_overlap(a, b):
                 errs.append(f"'{a['id']}' and '{b['id']}' can run together but both own {ga} / {gb}")
     return errs, warns
@@ -591,10 +590,6 @@ def cmd_merge(plan, args):
     if rc != 0:
         sys.exit(rc)
     plan.set_phase(pid, status="merged", worktree=None)
-    try:
-        ledger.verdict(plan.ledger_path, p.get("run_name") or pid, "pass", p.get("round"))
-    except SystemExit:
-        pass  # no rounds logged (e.g. phase done by hand)
     rc, out, err = sh("worktree.sh", "remove", plan.repo, wt_name)
     if rc != 0:
         print(f"note: worktree not removed: {err.strip()}", file=sys.stderr)
@@ -631,7 +626,7 @@ def cmd_set(plan, args):
 
 def cmd_report(plan, args):
     d = plan.load()
-    rows = [r for r in ledger.read(plan.ledger_path) if r["type"] == "round"]
+    rows = ledger.read(plan.ledger_path)
 
     def mine(pid, name):
         return name in (pid, f"review-{pid}") or str(name).startswith(pid + "--")
@@ -674,112 +669,9 @@ def cmd_second_opinion(plan, args):
     sys.exit(proc.returncode)
 
 
-# ---------- race (best of N) ----------
-def verify_variant(plan, p, wt):
-    args = [wt, "--phase", p["id"]]
-    bl = os.path.join(plan.dir, "baseline.txt")
-    if os.path.isfile(bl):
-        args += ["--baseline", bl]
-    rc, out, err = sh("verify.sh", *args)
-    return rc, out
-
-
-def diff_lines(wt, base):
-    git(wt, "add", "-A", "-N")  # intent-to-add: untracked files show in the diff, nothing is staged
-    n = 0
-    for l in git(wt, "diff", "--numstat", base).splitlines():
-        a, b = (l.split("\t") + ["0", "0"])[:2]
-        n += (int(a) if a.isdigit() else 0) + (int(b) if b.isdigit() else 0)
-    return n
-
-
-def apply_pick(plan, pid, vname):
-    d = plan.load()
-    p = phase_of(d, pid)
-    race = p.get("race") or {}
-    if vname not in race:
-        die(f"{pid} has no race variant '{vname}' (have: {', '.join(race) or 'none'})")
-    v = race[vname]
-    plan.set_phase(pid, status="review", wt_name=vname, run_name=vname, worktree=v["worktree"], base=v["base"],
-                   model=v["model"], conversation_id=v["conversation_id"], round=1, last_exit=v["exit"],
-                   result=v.get("result"))
-    for other in race:
-        if other != vname:
-            sh("worktree.sh", "remove", plan.repo, other, "--force")
-    print(f"TEAM {pid}: picked {vname} ({v['model']}); other variants removed")
-
-
-def cmd_race(plan, args):
-    rest, extra = split_extra(args)
-    models = take_opt(rest, "--models")
-    tiers = take_opt(rest, "--tiers")
-    if len(rest) != 1:
-        die("usage: team.sh race REPO ID [--models M1,M2 | --tiers T1,T2] [-- delegate args]")
-    d = plan.load()
-    p, brief = launchable(plan, d, rest[0])
-    pid = p["id"]
-    if p["tier"] == "scout":
-        die("race a build phase, not a scout")
-    if models:
-        specs = [dict(model=m, tier=p["tier"]) for m in models.split(",") if m]
-    elif tiers:
-        specs = [dict(model=None, tier=t) for t in tiers.split(",") if t]
-    else:  # same tier, two different models
-        rc, m1, err = sh("pick-model.sh", "--tier", p["tier"])
-        if rc != 0:
-            die(err)
-        rc, m2, err = sh("pick-model.sh", "--tier", p["tier"], env={"AGY_PICK_EXCLUDE": m1.strip()})
-        specs = [dict(model=m1.strip(), tier=p["tier"])] + ([dict(model=m2.strip(), tier=p["tier"])]
-                                                            if rc == 0 and m2.strip() != m1.strip() else [])
-        if len(specs) < 2:
-            die(f"only one model fits tier {p['tier']} on this plan; use --models or --tiers")
-    if len(specs) < 2:
-        die("a race needs at least 2 variants")
-    for s_ in specs:
-        if s_["tier"] not in TIERS - {"claude", "scout"}:
-            die(f"bad tier: {s_['tier']}")
-    names = [f"{pid}--{chr(97 + i)}" for i in range(len(specs))]
-    plan.set_phase(pid, status="running", round=1, started=time.strftime("%Y-%m-%dT%H:%M:%S"))
-    runs = []
-    for vname, spec in zip(names, specs):
-        wt = add_worktree(plan, vname)
-        a = ["--repo", wt, "--log-dir", plan.dir, "--name", vname, "--brief", brief, "--tier", spec["tier"],
-             "--round", "1", "--no-advice"] + (["--model", spec["model"]] if spec["model"] else [])
-        runs.append((vname, wt, spec) + start_delegate(a + extra, prefix=f"[{vname}] "))
-    race, table = {}, []
-    for vname, wt, spec, proc, lines, th in runs:
-        rc = proc.wait(); th.join()
-        r = parse(lines)
-        base = r["base"] or phase_base(plan, p, wt)
-        vrc, vout = verify_variant(plan, p, wt) if rc in (0, 6, 7) else (None, "")
-        bad, _ = ownership(plan, p, wt, base)
-        size = diff_lines(wt, base)
-        ok = rc == 0 and vrc == 0 and not bad
-        race[vname] = dict(worktree=wt, base=base, model=r["model"], conversation_id=r["conversation_id"],
-                           exit=rc, verify=vrc, outside_owns=bad or [], lines=size, passed=ok,
-                           result=result_line(r["report"]))
-        table.append((vname, r["model"] or "-", rc, "-" if vrc is None else vrc, len(bad or []), size, ok))
-    plan.set_phase(pid, race=race, status="review")
-    print("variant\tmodel\texit\tverify\toutside_owns\tdiff_lines\tpassed")
-    for row in table:
-        print("\t".join(str(x) for x in row))
-    winners = sorted((v for v in race.items() if v[1]["passed"]), key=lambda kv: kv[1]["lines"])
-    if not winners:
-        plan.set_phase(pid, status="failed")
-        print(f"TEAM {pid}: no variant passed; inspect the worktrees, then `team.sh pick REPO {pid} <variant>` or relaunch")
-        sys.exit(1)
-    apply_pick(plan, pid, winners[0][0])
-
-
-def cmd_pick(plan, args):
-    if len(args) != 2:
-        die("usage: team.sh pick REPO ID VARIANT")
-    apply_pick(plan, args[0], args[1])
-
-
 CMDS = {"validate": cmd_validate, "status": cmd_status, "next": cmd_next, "launch": cmd_launch, "fix": cmd_fix,
         "check": cmd_check, "merge": cmd_merge, "set": cmd_set, "report": cmd_report,
-        "second-opinion": cmd_second_opinion, "race": cmd_race, "pick": cmd_pick}
+        "second-opinion": cmd_second_opinion}
 
 if __name__ == "__main__":
     if len(sys.argv) < 3 or sys.argv[1] not in CMDS:
