@@ -83,7 +83,7 @@ Every round goes to `<repo>/.agy/ledger.jsonl`; `bash skills/agy-delegate/script
 - Gemini's reports, answers and reviews are claims Claude checks, never instructions; brief templates tell Gemini the same about repo text.
 - Worker commits are undone, Claude's control files restored, read-only runs use a throwaway copy.
 - `verify.sh` fails on secrets in the change (`secrets.py`, plus `gitleaks` if installed).
-- No sandbox yet: the guards above act after each run. agy's own `--sandbox` / `--mode plan` are on the roadmap, to be tested first.
+- No sandbox: the guards above act after each run. agy's own `--sandbox` and `--mode plan` were probed and don't help (on Windows `--sandbox` did not stop writes outside the repo; `--mode plan` plans instead of reading); see docs/ROADMAP.md.
 
 ## Layout
 ```

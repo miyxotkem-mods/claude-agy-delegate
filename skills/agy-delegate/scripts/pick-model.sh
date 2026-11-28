@@ -37,13 +37,19 @@ fi
 [ -s "$cache" ] || { echo "could not list agy models (is agy installed and signed in?)" >&2; exit 2; }
 
 PYTHONIOENCODING=utf-8 "$PY" - "$cache" "$HERE/../config/models.json" "$tier" "$list" <<'EOF'
-import json, os, sys
+import json, os, sys, time
 [s.reconfigure(newline="\n") for s in (sys.stdout, sys.stderr) if hasattr(s, "reconfigure")]  # Windows: no CRLF on pipes
 cache, cfg_path, tier, list_only = sys.argv[1:5]
 LEVELS = ["low", "medium", "high", "xhigh", "max"]
 
+def read_cache():
+    for _ in range(40):
+        try: return open(cache, encoding="utf-8", errors="replace").read().splitlines()
+        except PermissionError: time.sleep(0.05)  # Windows: a parallel pick is moving a fresh list over the cache
+    return open(cache, encoding="utf-8", errors="replace").read().splitlines()
+
 fams = {}  # family -> efforts it offers, in agy's listing order
-for line in open(cache, encoding="utf-8", errors="replace"):
+for line in read_cache():
     mid = line.split("\t")[0].strip()
     fam, _, lvl = mid.rpartition("-")
     if fam and " " not in mid and lvl in LEVELS:

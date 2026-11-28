@@ -298,10 +298,6 @@ case "$STUB" in
           printf '{"conversation_id":"cv-a","status":"SUCCESS","structured_output":{"answer":"%s errors","evidence":[{"source":"%s","location":"line 2"}],"confidence":"high","gaps":[]}}\n' "$n" "$f" ;;
   sneaky) echo x >> "${dirs[1]}"/*.log 2>/dev/null; touch "${dirs[1]}/planted"; printf '{"conversation_id":"c","status":"SUCCESS","structured_output":{"answer":"a","evidence":[],"confidence":"low","gaps":[]}}\n' ;;
   boiler) mkdir -p gen; echo generated > gen/boiler.txt; ok ;;
-  race)   case "$m" in
-            gemini-4-hydrogen-low) mkdir -p src/c; seq 1 10 > src/c/big.txt; [ -n "$NOPASS" ] || touch src/c/ok ;;
-            gemini-4-neon-low)     mkdir -p src/c; echo 1 > src/c/small.txt; [ -n "$NOPASS" ] || touch src/c/ok ;;
-          esac; ok ;;
   *) ok ;;
 esac
 EOF5
