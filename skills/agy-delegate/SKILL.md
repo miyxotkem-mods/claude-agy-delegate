@@ -11,7 +11,7 @@ Claude decides, Gemini executes, Claude checks every result. A Gemini report, an
 |---|---|---|
 | **Delegate** | "let Gemini build/fix X": Gemini codes, Claude plans, reviews, sends fixes | Steps 1–5 below |
 | **Read for Claude** | a question that needs a lot of reading: unfamiliar codebase, long prose/docs, unstructured logs | `scripts/ask.sh` |
-| **Second opinion** | Gemini reviews a diff (Claude's own included) for bugs, security, refactors | `scripts/review.sh` |
+| **Second opinion** | Gemini reviews a diff (Claude's own included) or a GitHub PR for bugs, security, refactors | `scripts/review.sh` (`--pr N` for a PR) |
 | **Background helpers** | Claude writes the core; Gemini does boilerplate, bulk tests or docs in its own worktree | `scripts/delegate.sh --worktree` |
 
 Details, flags and when each mode is worth it: `SKILL_DIR/references/modes.md`. Many interdependent phases at once: the `agy-team` skill.
