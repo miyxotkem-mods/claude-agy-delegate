@@ -23,13 +23,13 @@ Tasks can be given in any language (e.g. Vietnamese); Claude reports back in tha
 
 Option 1 — plugin (updatable with `claude plugin update`):
 ```
-claude plugin marketplace add miyxotkem/claude-agy-delegate
+claude plugin marketplace add miyxotkem-mods/claude-agy-delegate
 claude plugin install agy-delegate@agy-delegate
 ```
 
 Option 2 — copy the skills (`agy-team` uses `agy-delegate`'s scripts, so copy both side by side):
 ```
-git clone https://github.com/miyxotkem/claude-agy-delegate
+git clone https://github.com/miyxotkem-mods/claude-agy-delegate
 cp -r claude-agy-delegate/skills/agy-delegate claude-agy-delegate/skills/agy-team ~/.claude/skills/
 ```
 Windows: if the clone fails with "Filename too long", clone into a short path or run `git config --global core.longpaths true` first.
