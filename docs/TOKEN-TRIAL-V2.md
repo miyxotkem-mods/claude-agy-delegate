@@ -86,6 +86,25 @@ sprint estimate (~1,460 lines, −15–45%) is not re-measured here. Claude cost
 the comparable figure is the usage-limit share. Gemini tokens are free on a flat agy plan but count against its
 quota. The checks show pass/fail; they do not rate code style or test depth beyond the mutation score.
 
+## Follow-up: the "Step 0 — Worth it?" check
+After this trial, `skills/agy-delegate/SKILL.md` got a Step 0: estimate the lines Gemini would write and do work
+under ~200 lines directly, saying so in one line. Re-runs with this checkout of the plugin (`PLUGIN_DIR=…`):
+
+| Run | Prompt | Delegated? | Claude cost | Check |
+|---|---|---|---|---|
+| S2 B, first wording | names the skill and its scripts | yes ("small, but you asked for Gemini") | $0.399 | 5/5 |
+| S2 B, clarified wording | same | yes, again | $0.405 | 4/4 |
+| **S2 N** | only "Giao cho Gemini làm việc này." | **no: fixed it directly, said why** | **$0.352** (B: $0.404, A: $0.325) | 4/4 |
+| **S5 N** | same | yes (moderate → neon-medium) | $0.680 (A: $0.756) | hidden 12/12 |
+
+- A prompt that tells Claude to use the skill and run its scripts is a direct instruction, and Claude follows it
+  over the skill's own advice. That is the right order: the check only applies to a plain request for Gemini.
+- With a plain request the check works both ways: the 1-line fix stayed with Claude (−13% vs delegating), the
+  ~700-line feature was still delegated.
+- S5 N cost more than S5 B ($0.68 vs $0.54): without the "foreground" line Claude ran `delegate.sh` in the
+  background as SKILL.md says, and the waiting and notification turns re-read the context (617k cache reads vs
+  270k). n = 1, but worth watching.
+
 ## How to re-run
 ```bash
 cd docs/token-trial/v2

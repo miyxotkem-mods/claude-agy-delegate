@@ -15,8 +15,19 @@ Claude decides, Gemini executes, Claude checks every result. A Gemini report, an
 | **Background helpers** | Claude writes the core; Gemini does boilerplate, bulk tests or docs in its own worktree | `scripts/delegate.sh --worktree` |
 
 Details, flags and when each mode is worth it: `SKILL_DIR/references/modes.md`. Many interdependent phases at once: the `agy-team` skill.
-**Worth it only for volume.** Measured (`docs/TOKEN-TRIAL.md`): every delegation adds fixed Claude turns (brief, run, review), so a change of under ~150 lines costs more delegated than done directly, and a review costs more than reading the diff yourself (it buys a second opinion, not savings). When the user asks Gemini for a small change, say so in one line and do it yourself, unless they said Gemini must do it anyway. Keep calls few: each call re-reads the whole conversation, which is most of Claude's cost.
+Keep calls few: each call re-reads the whole conversation, which is most of Claude's cost.
 In Delegate mode Claude does not write the main code (exception: a leftover bug of ≤ 5 lines after the last round, which Claude fixes and says so). If `agy` is missing or not signed in, stop and tell the user; do not quietly do the work yourself.
+
+## Step 0 — Worth it?
+Every delegation adds ~3 Claude turns (brief, run, review); Claude only saves on the text Gemini writes. Before anything else, estimate how many lines Gemini would write and look up (measured, `docs/TOKEN-TRIAL-V2.md`, Claude-cost change when delegated):
+
+| Work | Delegate when | Measured |
+|---|---|---|
+| feature, bulk tests, docs, fix, algorithm | ≥ ~200 lines to write | 250–700 lines: −6% to −28%; 1-line fix: +24%; 250-line algorithm: +11% |
+| read a lot (`ask.sh`) | Claude would otherwise read it all (big logs, docs, unfamiliar code) | break-even |
+| review (`review.sh`) | as a second opinion only | +16% |
+
+Below the line: say it in one line in the user's language, then do it yourself, e.g. "Việc này ~10 dòng; Claude tự làm rẻ hơn ~25%, nên tôi làm luôn (nói 'vẫn giao' nếu muốn Gemini làm)." Asking for Gemini ("giao cho Gemini", "use the skill") is what brought you here, so it is not insisting; insisting is an explicit override of size ("vẫn giao", "bắt buộc Gemini", "even if small", "anyway"). Delegate anyway when the user insists, for Background helpers (the point is parallel time), and for Second opinion (the point is another model; say it costs more). When unsure of the size, delegate: the user asked for Gemini.
 
 ## Step 1 — Scope
 Read the relevant code; list files to touch and callers affected; write verifiable acceptance criteria. Ask the user once only if an ambiguity changes the outcome. Split a large task into small briefs.

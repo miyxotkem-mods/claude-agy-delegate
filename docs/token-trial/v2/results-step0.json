@@ -1,0 +1,165 @@
+{
+ "s2_B (first wording)": {
+  "id": "s2_B",
+  "sc": "s2",
+  "arm": "B",
+  "claude": {
+   "cost_usd": 0.399,
+   "turns": 8,
+   "models": {
+    "claude-opus-5-5": {
+     "input": 12,
+     "output": 2263,
+     "cache_read": 324638,
+     "cache_write": 36049,
+     "cost": 0.399
+    }
+   }
+  },
+  "secs": 61,
+  "status": "ok",
+  "gemini": {
+   "input": 27177,
+   "output": 896,
+   "thinking": 263,
+   "cache_read": 57356,
+   "total": 28073
+  },
+  "gemini_models": [
+   "trivial->gemini-4-hydrogen-low"
+  ],
+  "check": "tests 5/5",
+  "passed": true,
+  "variant": "first wording"
+ },
+ "s5_B (first wording)": {
+  "id": "s5_B",
+  "sc": "s5",
+  "arm": "B",
+  "claude": {
+   "cost_usd": 0.568,
+   "turns": 8,
+   "models": {
+    "claude-opus-5-5": {
+     "input": 14,
+     "output": 4632,
+     "cache_read": 407468,
+     "cache_write": 49251,
+     "cost": 0.568
+    }
+   }
+  },
+  "secs": 242,
+  "status": "ok",
+  "gemini": {
+   "input": 48073,
+   "output": 14875,
+   "thinking": 5442,
+   "cache_read": 182450,
+   "total": 62948
+  },
+  "gemini_models": [
+   "moderate->gemini-4-neon-medium"
+  ],
+  "check": "own 21/21 | hidden 12/12",
+  "passed": true,
+  "variant": "first wording"
+ },
+ "s2_B (clarified wording)": {
+  "id": "s2_B",
+  "sc": "s2",
+  "arm": "B",
+  "claude": {
+   "cost_usd": 0.405,
+   "turns": 9,
+   "models": {
+    "claude-opus-5-5": {
+     "input": 14,
+     "output": 2188,
+     "cache_read": 386759,
+     "cache_write": 35464,
+     "cost": 0.405
+    }
+   }
+  },
+  "secs": 60,
+  "status": "ok",
+  "gemini": {
+   "input": 25134,
+   "output": 490,
+   "thinking": 108,
+   "cache_read": 36750,
+   "total": 25624
+  },
+  "gemini_models": [
+   "trivial->gemini-4-hydrogen-low"
+  ],
+  "check": "tests 4/4",
+  "passed": true,
+  "variant": "clarified wording"
+ },
+ "s2_N (plain request)": {
+  "id": "s2_N",
+  "sc": "s2",
+  "arm": "N",
+  "claude": {
+   "cost_usd": 0.352,
+   "turns": 8,
+   "models": {
+    "claude-opus-5-5": {
+     "input": 10,
+     "output": 1480,
+     "cache_read": 263301,
+     "cache_write": 33738,
+     "cost": 0.352
+    }
+   }
+  },
+  "secs": 24,
+  "status": "ok",
+  "gemini": {
+   "input": 0,
+   "output": 0,
+   "thinking": 0,
+   "cache_read": 0,
+   "total": 0
+  },
+  "gemini_models": [],
+  "check": "tests 4/4",
+  "passed": true,
+  "variant": "plain request"
+ },
+ "s5_N (plain request)": {
+  "id": "s5_N",
+  "sc": "s5",
+  "arm": "N",
+  "claude": {
+   "cost_usd": 0.68,
+   "turns": 3,
+   "models": {
+    "claude-opus-5-5": {
+     "input": 20,
+     "output": 5786,
+     "cache_read": 617187,
+     "cache_write": 55070,
+     "cost": 0.68
+    }
+   }
+  },
+  "secs": 23,
+  "status": "ok",
+  "gemini": {
+   "input": 43889,
+   "output": 17199,
+   "thinking": 7121,
+   "cache_read": 132953,
+   "total": 61088
+  },
+  "gemini_models": [
+   "moderate->gemini-4-neon-medium"
+  ],
+  "check": "own 30/30 | hidden 12/12",
+  "passed": true,
+  "variant": "plain request"
+ }
+}
