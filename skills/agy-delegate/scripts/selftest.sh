@@ -40,7 +40,8 @@ mkdir -p "$T/node" "$T/py/tests" "$T/empty" "$T/custom/.agy"
 echo '{"scripts":{"test":"x","lint":"y"}}' > "$T/node/package.json"; touch "$T/node/pnpm-lock.yaml"
 check "verify detects pnpm lint+test"   "WOULD_RUN pnpm run lint|WOULD_RUN pnpm run test" "$(bash "$HERE/verify.sh" "$T/node" --dry-run | paste -sd'|')"
 touch "$T/py/pyproject.toml" "$T/py/tests/test_a.py"
-check "verify detects pytest"           1 "$(bash "$HERE/verify.sh" "$T/py" --dry-run | grep -Ec '^WOULD_RUN python3? -m pytest -q$')"
+if "$PYBIN" -c "import pytest" 2>/dev/null; then want_py='pytest -q'; else want_py='unittest discover -q'; fi
+check "verify detects pytest (unittest if missing)" 1 "$(bash "$HERE/verify.sh" "$T/py" --dry-run | grep -Ec "^WOULD_RUN (python3?|.*python[0-9.]*(\.exe)?) -m $want_py\$")"
 echo '{"dependencies":{"test":"1.0"},"scripts":{"build":"x"}}' > "$T/node/package.json"
 check "verify ignores dependency named test" "WOULD_RUN pnpm run build" "$(bash "$HERE/verify.sh" "$T/node" --dry-run)"
 check "verify nothing -> 4"             4 "$(bash "$HERE/verify.sh" "$T/empty" >/dev/null; echo $?)"
@@ -323,6 +324,13 @@ rm -f "$T/cnt"
 check "quota: gives up after retries -> 2" "2 1" "$(STUB=quota QFAIL=9 CNT="$T/cnt" AGY_QUOTA_WAIT=0 AGY_QUOTA_RETRIES=2 d5 --name q2 > "$T/q2.txt" 2>&1; echo $?) $(grep -c '^QUOTA_EXHAUSTED' "$T/q2.txt")"
 check "quota after edits: no retry"      "2 1" "$(STUB=quotaedit AGY_QUOTA_WAIT=0 d5 --name q3 > "$T/q3.txt" 2>&1; echo $?) $(grep -c '^QUOTA_HIT' "$T/q3.txt")"
 git -C "$R" checkout -q f.txt
+# v2.4 delegate --check: verify + full diff in the same output; review_pack skips bulky data
+check "delegate --check: exit 0"         0 "$(STUB=boiler d5 --name ck --check > "$T/ck.txt" 2>&1; echo $?)"
+check "delegate --check: diff + verdict" "1 1" "$(grep -c '^+generated$' "$T/ck.txt") $(grep -Ec '^CHECK verify=(PASS|NONE) files=1 ' "$T/ck.txt")"
+rm -rf "$R/gen"; echo z >> "$R/f.txt"; printf 'LUT_3D_SIZE 2\n0 0 0\n' > "$R/x.cube"
+py "$HERE/review_pack.py" "$R" HEAD > "$T/rp.txt" 2>&1
+check "review_pack: bulky data stat only" "1 1 0" "$(grep -c 'x.cube   \[diff not shown\]' "$T/rp.txt") $(grep -c '^+z$' "$T/rp.txt") $(grep -c 'LUT_3D_SIZE' "$T/rp.txt")"
+rm -f "$R/x.cube"; git -C "$R" checkout -q f.txt
 
 # verify.sh baseline
 B="$T/bl"; mkdir -p "$B/.agy"; printf 'true\nfalse\ntest ! -f broken\n' > "$B/.agy/verify.cmd"
@@ -367,6 +375,10 @@ check "team: next lists both phases"    "launch pa|launch pb" "$(bash "$TM" next
 bash "$TM" launch "$P" pa >/dev/null 2>&1 & bash "$TM" launch "$P" pb >/dev/null 2>&1 & wait
 check "team: both phases in review"     "review review" "$(py -c 'import json,sys;d={p["id"]:p for p in json.load(open(sys.argv[1]))["phases"]};print(d["pa"]["status"],d["pb"]["status"])' "$P/.agy/plan.json")"
 check "team: pa stays in its owns"      0 "$(bash "$TM" check "$P" pa >/dev/null; echo $?)"
+# v2.4 review: report + ownership + verify + full diff in one output
+check "team review: pa passes -> 0"     0 "$(bash "$TM" review "$P" pa > "$T/rv.txt" 2>&1; echo $?)"
+check "team review: report/owns/diff/verdict" "1 1 1 1" "$(grep -c '^status: done$' "$T/rv.txt") $(grep -c 'OWNS_OK' "$T/rv.txt") $(grep -c '^+a2$' "$T/rv.txt") $(grep -c '^CHECK verify=PASS' "$T/rv.txt")"
+check "team review: pb outside owns -> 9" 9 "$(bash "$TM" review "$P" pb >/dev/null 2>&1; echo $?)"
 # v1.7 context pack: scout map saved, pack built for pa and sent to agy
 check "pack: scout map saved"           1 "$(grep -c 'the A module' "$P/.agy/map-scout.md")"
 PK="$P/.agy/brief-pa.pack.md"
@@ -394,7 +406,8 @@ check "team: fix round resumes"         0 "$(FIXED=1 bash "$TM" fix "$P" pb > "$
 check "team: fix used --resume, round 2" "2 cv-pb" "$(py -c 'import json,sys;d={p["id"]:p for p in json.load(open(sys.argv[1]))["phases"]};print(d["pb"]["round"],d["pb"]["conversation_id"])' "$P/.agy/plan.json")"
 check "team: pb back inside its owns"   0 "$(bash "$TM" check "$P" pb >/dev/null; echo $?)"
 check "team: merge pa"                  0 "$(bash "$TM" merge "$P" pa >/dev/null 2>&1; echo $?)"
-check "team: merge pb"                  0 "$(bash "$TM" merge "$P" pb >/dev/null 2>&1; echo $?)"
+check "team: merge pb --next"           0 "$(bash "$TM" merge "$P" pb --next > "$T/mn.txt" 2>&1; echo $?)"
+check "team: merge --next verifies + next" "1 1" "$(grep -c 'secret scan' "$T/mn.txt") $(grep -c '^claude integ$' "$T/mn.txt")"
 check "ledger: rounds logged per phase" "1 2" "$(grep -c '"name": "pa"' "$P/.agy/ledger.jsonl") $(grep -c '"name": "pb"' "$P/.agy/ledger.jsonl")"
 check "ledger.sh stats per model"       1 "$(bash "$HERE/ledger.sh" stats "$P" | grep -c '^gemini-4-hydrogen-low	')"
 check "team: both changes on main"      "a2 b2" "$(tail -1 "$P/src/a/x.txt") $(tail -1 "$P/src/b/y.txt")"

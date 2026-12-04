@@ -47,11 +47,11 @@ unrelated edit with no collision and landed cleanly.
    `docs`. Name the globs the helper may edit; they must not overlap with what Claude is editing.
 2. Start it in the background and keep working:
    ```bash
-   bash "SKILL_DIR/scripts/delegate.sh" --repo "<repo>" --name <name> --worktree --brief "<repo>/.agy/brief-<name>.md" --tier <tier>
+   bash "SKILL_DIR/scripts/delegate.sh" --repo "<repo>" --name <name> --worktree --brief "<repo>/.agy/brief-<name>.md" --tier <tier> --check
    ```
    It prints `worktree=<path>` and branches from HEAD: commit what the helper needs to see first.
-3. When notified: review in the worktree (`verify.sh "<worktree>"`, `git -C "<worktree>" diff <base>`, the
-   checklist); fix rounds with `--resume` and the same `--worktree --name`.
+3. When notified: review from the run's output (`--check` appended verify.sh and the full diff of the worktree)
+   with the checklist; fix rounds with `--resume` and the same `--worktree --name --check`.
 4. Once Claude's own work is committed: `bash "SKILL_DIR/scripts/worktree.sh" land "<repo>" <name> "<message>"`
    (commit + merge + remove), then `verify.sh "<repo>"`.
 Two or three independent helpers are simpler as separate `--worktree` runs than as an `agy-team` plan.

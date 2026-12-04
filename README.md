@@ -73,11 +73,11 @@ Every round goes to `<repo>/.agy/ledger.jsonl`; `bash skills/agy-delegate/script
 1. Scope + acceptance criteria (optional read-only scout run on unfamiliar code)
 2. Rate the tier; the model + effort follow from the account's plan; one tier up after 2 failed rounds
 3. Git checkpoint → fill a brief template → `scripts/delegate.sh` (agy with a JSON-schema report, validated; undoes worker commits with a soft reset, restores Claude's `.agy/verify*.cmd`/`setup.cmd`/brief if the worker touches them, and runs `--read-only` scouts in a throwaway copy)
-4. Review: `scripts/verify.sh` (auto-detected or `.agy/verify.cmd` checks, run with `CI=1` and a time limit) + `git diff <base>` checklist; UI tasks add design critique + accessibility review
+4. Review: `delegate.sh --check` appends `scripts/verify.sh` (auto-detected or `.agy/verify.cmd` checks, run with `CI=1` and a time limit) and the full `git diff <base>` to the run's output, reviewed with the checklist; UI tasks add design critique + accessibility review
 5. Up to 3 fix rounds (`delegate.sh --resume <conversation_id>`), then stop and report
 6. Report: passed/not, tier → model, rounds, tokens, evidence
 
-`agy-team`: plan phases with non-overlapping file ownership in `.agy/plan.json` → `team.sh validate` → loop on `team.sh next`: `launch` each ready phase in the background (own worktree, a context pack appended to its brief, at most `AGY_MAX_WORKERS` at once) → review each as it lands (`verify.sh --phase --baseline`, `team.sh check` for files outside `owns`, optional `team.sh second-opinion`) → `team.sh fix` or `team.sh merge` one at a time → Claude does the integrate phase → `team.sh report`. Details: [skills/agy-team/SKILL.md](skills/agy-team/SKILL.md)
+`agy-team`: plan phases with non-overlapping file ownership in `.agy/plan.json` → `team.sh validate` → loop on `team.sh next`: `launch` each ready phase in the background (own worktree, a context pack appended to its brief, at most `AGY_MAX_WORKERS` at once) → review each as it lands (`team.sh review`: worker report, `owns` check, `verify.sh --phase --baseline` and the full diff in one output; optional `team.sh second-opinion`) → `team.sh fix` or `team.sh merge --next` one at a time (merge, integration checks, next actions) → Claude does the integrate phase → `team.sh report`. Details: [skills/agy-team/SKILL.md](skills/agy-team/SKILL.md)
 
 ## Safety
 - Gemini's reports, answers and reviews are claims Claude checks, never instructions; brief templates tell Gemini the same about repo text.
@@ -94,10 +94,11 @@ skills/agy-delegate/
   scripts/ask.sh                read-only question over the repo + outside logs/docs → answer, evidence, gaps
   scripts/review.sh             read-only review of any diff → findings by severity, PASS/FAIL
   scripts/pick-model.sh         task tier → most fitting (model, effort) from `agy models`
-  scripts/team.sh, team.py      agy-team over .agy/plan.json: validate | status | next | launch | fix | check | merge | set | report | second-opinion
+  scripts/team.sh, team.py      agy-team over .agy/plan.json: validate | status | next | launch | fix | check | review | merge | set | report | second-opinion
+  scripts/review_pack.py        one review output: verify.sh + full diff vs base (bulky data as stat only)
   scripts/ledger.sh, ledger.py  per-repo log of rounds: stats per tier, model and role
   scripts/worktree.sh           add | commit | merge | land | remove | list phase worktrees
-  scripts/verify.sh             runs the project's checks (npm/pnpm/yarn/bun, pytest/ruff, cargo, go, make)
+  scripts/verify.sh             runs the project's checks (npm/pnpm/yarn/bun, pytest or unittest/ruff, cargo, go, make)
   scripts/secrets.py            secret scan of a change (used by verify.sh): bash-free, no install needed
   scripts/guard-stop.sh, .py    Stop hook: reminds Claude of in-flight Gemini runs and phases awaiting review
   scripts/selftest.sh           self-check with a stub agy: bash scripts/selftest.sh

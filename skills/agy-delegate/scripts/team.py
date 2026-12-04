@@ -6,7 +6,10 @@
   team.sh launch   REPO ID [-- ARGS]    worktree + first delegate.sh round for a pending phase (run it in the background)
   team.sh fix      REPO ID [--tier T] [-- ARGS]   next round: resumes the conversation with .agy/fix-ID-<round>.md
   team.sh check    REPO ID              files the phase changed vs its `owns` (exit 9 lists offenders)
-  team.sh merge    REPO ID [--message MSG]  check, commit, merge into integration_branch, remove the worktree
+  team.sh review   REPO ID              one output for Claude's review: worker report, ownership, verify.sh
+                                        (--phase, baseline), full diff vs the phase base (bulky data as stat only)
+  team.sh merge    REPO ID [--message MSG] [--next]  check, commit, merge into integration_branch, remove the
+                                        worktree; --next also runs verify.sh on the repo and, if it passes, `next`
   team.sh set      REPO ID key=value... edit a phase (e.g. status=done, tier=complex)
   team.sh report   REPO                 rounds, models, tokens and time per phase, from .agy/ledger.jsonl
   team.sh second-opinion REPO ID [--tier T] [--focus F]   review.sh on the phase's worktree, on a different
@@ -15,7 +18,8 @@
 launch builds a context pack: the brief + the scout map excerpt for the files this phase owns, the owned
 files, the checks it must pass, and the files other phases own (.agy/brief-ID.pack.md).
 
-Exit: 0 ok · 1 usage/plan error · 5 merge conflict · 9 phase edited files outside `owns`
+Exit: 0 ok · 1 usage/plan error, or checks failed (review, merge --next) · 4 review: no checks to run
+      5 merge conflict · 9 phase edited files outside `owns`
       launch/fix pass through delegate.sh's exit code (2, 3, 6, 7, 8).
 """
 import json, os, re, shutil, subprocess, sys, threading, time
@@ -347,6 +351,8 @@ def run_round(plan, p, round_no, brief, tier, resume, extra, busy_status):
         upd["base"] = r["base"]
     if r["report"]:
         upd["result"] = result_line(r["report"])
+        with open(os.path.join(plan.dir, f"report-{pid}.json"), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(r["report"], f, ensure_ascii=False, indent=1)  # for `team.sh review`
     plan.set_phase(pid, **upd)
     print(f"TEAM {pid} round {round_no}: exit {rc} -> status {upd['status']}")
     return rc
@@ -562,10 +568,50 @@ def cmd_check(plan, args):
     print(f"OWNS_OK {p['id']} ({info})")
 
 
+def print_report(plan, pid):
+    try:
+        with open(os.path.join(plan.dir, f"report-{pid}.json"), encoding="utf-8") as f:
+            r = json.load(f)
+    except (OSError, ValueError):
+        print("(no worker report saved for this phase)"); return
+    print(f"status: {r.get('status')}")
+    print(f"summary: {r.get('summary', '')}")
+    for k in ("out_of_scope_edits", "unsure"):
+        for x in r.get(k) or []:
+            print(f"{k}: {x}")
+    for c in r.get("commands_run") or []:
+        if isinstance(c, dict):
+            print(f"ran: {c.get('cmd')} -> {str(c.get('result', ''))[:160]}")
+
+
+def baseline_args(plan):
+    f = os.path.join(plan.dir, "baseline.txt")
+    return ["--baseline", f] if os.path.isfile(f) else []
+
+
+def cmd_review(plan, args):
+    if len(args) != 1:
+        die("usage: team.sh review REPO ID")
+    p = phase_of(plan.load(), args[0])
+    pid, wt = p["id"], native(p.get("worktree"))
+    if not wt or not os.path.isdir(wt):
+        die(f"{pid} has no worktree to review")
+    print(f"== {pid}: round {p.get('round')}, {p.get('model')}, last exit {p.get('last_exit')}, status {p.get('status')}")
+    print("== worker report (a claim to check against the diff)")
+    print_report(plan, pid)
+    bad, info = ownership(plan, p)
+    print(f"\n== ownership: " + (f"OUTSIDE_OWNS ({info}): {', '.join(bad)}" if bad else f"OWNS_OK ({info})"))
+    rc = subprocess.run([sys.executable, os.path.join(HERE, "review_pack.py"), wt, phase_base(plan, p, wt),
+                         "--phase", pid, *baseline_args(plan)]).returncode
+    sys.exit(9 if bad else rc)
+
+
 def cmd_merge(plan, args):
     msg = take_opt(args, "--message")
+    then_next = "--next" in args
+    args = [a for a in args if a != "--next"]
     if len(args) != 1:
-        die("usage: team.sh merge REPO ID [--message MSG]")
+        die("usage: team.sh merge REPO ID [--message MSG] [--next]")
     d = plan.load()
     p = phase_of(d, args[0])
     pid, wt_name = p["id"], p.get("wt_name") or p["id"]
@@ -585,15 +631,28 @@ def cmd_merge(plan, args):
             die(f"commit failed:\n{err}{out}")
         print(out.strip())
     target = d.get("integration_branch")
+    before = git(plan.repo, "rev-parse", "HEAD").strip()
     rc, out, err = sh("worktree.sh", "merge", plan.repo, wt_name, *(["--into", target] if target else []))
     print((out + err).strip())
     if rc != 0:
         sys.exit(rc)
     plan.set_phase(pid, status="merged", worktree=None)
     rc, out, err = sh("worktree.sh", "remove", plan.repo, wt_name)
-    if rc != 0:
-        print(f"note: worktree not removed: {err.strip()}", file=sys.stderr)
-    print(f"TEAM {pid}: merged; run verify.sh on {plan.repo} now")
+    if rc != 0 or err.strip():
+        print(f"note: {(err or out).strip()}", file=sys.stderr)
+    if not then_next:
+        print(f"TEAM {pid}: merged; run verify.sh on {plan.repo} now"); return
+    # --next: the integration checks, then what to do next, in this one call
+    print(f"TEAM {pid}: merged; verify.sh on {plan.repo}:", flush=True)
+    v = subprocess.run([BASH, os.path.join(HERE, "verify.sh"), plan.repo, "--base", before or "HEAD",
+                        *baseline_args(plan)], text=True, encoding="utf-8", errors="replace",
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    print(v.stdout.rstrip())
+    if v.returncode not in (0, 4):
+        print(f"TEAM {pid}: integration checks FAILED; fix before launching dependents (next not run)")
+        sys.exit(1)
+    print("== next")
+    cmd_next(plan, [])
 
 
 def cmd_set(plan, args):
@@ -670,7 +729,7 @@ def cmd_second_opinion(plan, args):
 
 
 CMDS = {"validate": cmd_validate, "status": cmd_status, "next": cmd_next, "launch": cmd_launch, "fix": cmd_fix,
-        "check": cmd_check, "merge": cmd_merge, "set": cmd_set, "report": cmd_report,
+        "check": cmd_check, "review": cmd_review, "merge": cmd_merge, "set": cmd_set, "report": cmd_report,
         "second-opinion": cmd_second_opinion}
 
 if __name__ == "__main__":

@@ -1,0 +1,5 @@
+Giao cho Gemini fix bug này. Use the agy-delegate skill (Gemini/agy). Run its scripts in the FOREGROUND (never run_in_background), with Bash timeout 600000.
+
+python -m unittest -q fails on test_bulk_discount. Fix the bug.
+
+Work autonomously: do not ask questions, do not commit. End with a short summary of what you did.
