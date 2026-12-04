@@ -87,6 +87,21 @@ shared and adapts at runtime, and every Windows fix so far touched shared code.
   list over the cache (about 1 in 400 picks); reading the cache now retries for up to 2 s.
 - Dead `race` stub removed from selftest.
 
+## v2.4: fewer Claude calls per round (from the token trial, `docs/TOKEN-TRIAL.md`)
+Claude's cost is mostly calls × context: each call re-reads the conversation (Sprint 2 of claudie: 121 calls at
+~195k tokens, 45% of the cost in delegation bookkeeping). Cut calls, keep every check:
+- `team.sh review ID`: worker report, `owns` check, `verify.sh --phase --baseline` and the full diff in one output
+  (was `check` + `verify.sh` + `git diff` + reading the run output). Bulky data (lockfiles, generated data,
+  binaries, >1500 changed lines) is listed without its diff.
+- `team.sh merge ID --next`: merge, then the integration `verify.sh` and `next`, in one call; next is not run if
+  the checks fail.
+- `delegate.sh --check`: the same verify + diff appended to a round's output (`review_pack.py`).
+- `worktree.sh remove`: when Windows git cannot delete a merged, clean worktree ("Function not implemented" on
+  files a WSL build made) it falls back to `rm -rf` + `worktree prune` instead of a misleading error.
+- `verify.sh`: Python tests without pytest installed run with `unittest discover`.
+- SKILL.md: small changes (<~150 lines) are cheaper for Claude to do directly; it says so and does them unless
+  the user insists. agy-team: after an hour's break continue in a fresh session (`status` + `next`).
+
 ## Next: ideas from similar projects (surveyed 2026-11-28)
 Projects read: forayconsulting/gemini_cli_skill, SpillwaveSolutions/gemini-skill, jarrodwatts/claude-delegator
 (archived), josstei/maestro-orchestrate, davdittrich/delegate-agy, SafeMantella/claude-code-agy-CLI-skill,

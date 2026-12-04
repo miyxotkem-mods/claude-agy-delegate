@@ -67,7 +67,11 @@ else
   fi
   if [ -f pyproject.toml ] || [ -f pytest.ini ] || [ -f setup.cfg ] || [ -d tests ]; then
     grep -qs "ruff" pyproject.toml && cmds+=("ruff check .")
-    [ -n "$(find . \( -name node_modules -o -name .venv -o -name venv -o -name .git \) -prune -o \( -name 'test_*.py' -o -name '*_test.py' \) -print -quit 2>/dev/null)" ] && cmds+=("${PY:-python} -m pytest -q")
+    if [ -n "$(find . \( -name node_modules -o -name .venv -o -name venv -o -name .git \) -prune -o \( -name 'test_*.py' -o -name '*_test.py' \) -print -quit 2>/dev/null)" ]; then
+      # no pytest installed: unittest discovery instead of a FAIL that costs Claude a turn to work around
+      if [ -z "$PY" ] || "$PY" -c "import pytest" 2>/dev/null; then cmds+=("${PY:-python} -m pytest -q")
+      else cmds+=("$PY -m unittest discover -q"); fi
+    fi
   fi
   [ -f Cargo.toml ] && cmds+=("cargo test")
   [ -f go.mod ] && cmds+=("go vet ./..." "go test ./...")

@@ -1,0 +1,5 @@
+Nhờ Gemini đọc code và trả lời câu hỏi (ask.sh). Use the agy-delegate skill (Gemini/agy). Run its scripts in the FOREGROUND (never run_in_background), with Bash timeout 600000.
+
+Question about this codebase: if a Gemini worker modifies or creates .agy/verify*.cmd files during a delegate.sh run, what exactly does delegate.sh do about it, which warning lines does it print, and what exit code results? Cite file:line evidence.
+
+Work autonomously: do not ask questions, do not commit. End with a short summary of what you did.

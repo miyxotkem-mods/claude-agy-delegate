@@ -1,0 +1,138 @@
+[
+ {
+  "sc": "s1",
+  "arm": "A",
+  "err": false,
+  "cost": 0.543,
+  "turns": 5,
+  "secs": 96,
+  "models": [
+   "claude-opus-5-5"
+  ],
+  "inputTokens": 8,
+  "outputTokens": 9310,
+  "cacheReadInputTokens": 203320,
+  "cacheCreationInputTokens": 39543,
+  "gemini": 0,
+  "check": "OK | hidden: OK"
+ },
+ {
+  "sc": "s1",
+  "arm": "B",
+  "err": false,
+  "cost": 0.53,
+  "turns": 10,
+  "secs": 172,
+  "models": [
+   "claude-opus-5-5"
+  ],
+  "inputTokens": 18,
+  "outputTokens": 4256,
+  "cacheReadInputTokens": 528152,
+  "cacheCreationInputTokens": 42418,
+  "gemini": 61638,
+  "check": "OK | hidden: OK"
+ },
+ {
+  "sc": "s2",
+  "arm": "A",
+  "err": false,
+  "cost": 0.313,
+  "turns": 8,
+  "secs": 19,
+  "models": [
+   "claude-opus-5-5"
+  ],
+  "inputTokens": 10,
+  "outputTokens": 1179,
+  "cacheReadInputTokens": 246128,
+  "cacheCreationInputTokens": 30025,
+  "gemini": 0,
+  "check": "OK"
+ },
+ {
+  "sc": "s2",
+  "arm": "B",
+  "err": false,
+  "cost": 0.407,
+  "turns": 8,
+  "secs": 85,
+  "models": [
+   "claude-opus-5-5"
+  ],
+  "inputTokens": 14,
+  "outputTokens": 2229,
+  "cacheReadInputTokens": 388606,
+  "cacheCreationInputTokens": 35592,
+  "gemini": 28253,
+  "check": "OK"
+ },
+ {
+  "sc": "s3",
+  "arm": "A",
+  "err": false,
+  "cost": 0.483,
+  "turns": 6,
+  "secs": 50,
+  "models": [
+   "claude-opus-5-5"
+  ],
+  "inputTokens": 10,
+  "outputTokens": 3303,
+  "cacheReadInputTokens": 282466,
+  "cacheCreationInputTokens": 45021,
+  "gemini": 0,
+  "check": ""
+ },
+ {
+  "sc": "s3",
+  "arm": "B",
+  "err": false,
+  "cost": 0.475,
+  "turns": 9,
+  "secs": 89,
+  "models": [
+   "claude-opus-5-5"
+  ],
+  "inputTokens": 16,
+  "outputTokens": 3111,
+  "cacheReadInputTokens": 458963,
+  "cacheCreationInputTokens": 40124,
+  "gemini": 26257,
+  "check": ""
+ },
+ {
+  "sc": "s4",
+  "arm": "A",
+  "err": false,
+  "cost": 0.316,
+  "turns": 4,
+  "secs": 36,
+  "models": [
+   "claude-opus-5-5"
+  ],
+  "inputTokens": 8,
+  "outputTokens": 1503,
+  "cacheReadInputTokens": 199494,
+  "cacheCreationInputTokens": 30765,
+  "gemini": 0,
+  "check": ""
+ },
+ {
+  "sc": "s4",
+  "arm": "B",
+  "err": false,
+  "cost": 0.384,
+  "turns": 7,
+  "secs": 105,
+  "models": [
+   "claude-opus-5-5"
+  ],
+  "inputTokens": 10,
+  "outputTokens": 2083,
+  "cacheReadInputTokens": 266498,
+  "cacheCreationInputTokens": 36158,
+  "gemini": 41686,
+  "check": ""
+ }
+]

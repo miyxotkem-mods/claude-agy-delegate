@@ -18,6 +18,10 @@
 | `QUOTA_HIT` | rate limited after the worker had started editing | wait, resume with `--resume <conversation_id>` |
 | `note: … no longer on this plan` | the cached model was retired; list refreshed, retried once | nothing |
 
+With `--check` (after exit 0 or 6): `== verify.sh` (verify.sh's lines), `== changed files vs <base>` (one line per file;
+bulky data marked `[diff not shown]`), `== diff`, then `CHECK verify=PASS|FAIL|NONE files=N shown=N skipped=N`. The
+exit code stays delegate.sh's; the verdict is on the CHECK line.
+
 Other lines: `model=`, `tier=`, `base=` (HEAD before the run), `worktree=` (with `--worktree`),
 `conversation_id=`, `agy_status=… turns=… seconds=… tokens=…`, `report={json}` (status, files_changed,
 commands_run, out_of_scope_edits, unsure, summary).

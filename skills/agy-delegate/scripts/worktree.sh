@@ -104,7 +104,14 @@ case "$cmd" in
       git -C "$repo" branch -q -D "$br"
     else
       git -C "$repo" merge-base --is-ancestor "$br" HEAD || { echo "$br is not merged; use --force to drop it" >&2; exit 1; }
-      git -C "$repo" worktree remove "$wt" || { echo "$wt has uncommitted changes; use --force to discard" >&2; exit 1; }
+      if ! git -C "$repo" worktree remove "$wt" 2>/dev/null; then
+        [ -z "$(git -C "$wt" status --porcelain --untracked-files=normal 2>/dev/null)" ] || {
+          echo "$wt has uncommitted changes; use --force to discard" >&2; exit 1; }
+        # clean and merged: only ignored build output is left. Windows git cannot delete some of it
+        # ("Function not implemented", e.g. files a WSL build made); plain rm usually can.
+        rm -rf "$wt" 2>/dev/null; git -C "$repo" worktree prune
+        [ -d "$wt" ] && { echo "note: could not delete $wt (build files another tool made?); delete it by hand, then: git -C \"$repo\" worktree prune && git -C \"$repo\" branch -d $br" >&2; echo "REMOVED_BUT_DIR_LEFT $br"; exit 0; }
+      fi
       git -C "$repo" branch -q -d "$br"
     fi
     echo "REMOVED $br"

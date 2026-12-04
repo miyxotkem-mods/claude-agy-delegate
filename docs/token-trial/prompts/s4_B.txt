@@ -1,0 +1,5 @@
+Nhờ Gemini review thay đổi này (review.sh). Use the agy-delegate skill (Gemini/agy). Run its scripts in the FOREGROUND (never run_in_background), with Bash timeout 600000.
+
+Review the uncommitted change in this repo (the new file shop/report.py) for bugs and security issues. Do not edit files; report confirmed findings with file:line and severity.
+
+Work autonomously: do not ask questions, do not commit. End with a short summary of what you did.

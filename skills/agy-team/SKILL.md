@@ -75,23 +75,26 @@ One line per action:
 `team.sh launch`/`fix` print delegate.sh's output and end with `TEAM <id> round <n>: exit <rc> -> status <status>`. Exit 6/7/8 still put the phase in `review`: read the warning lines first (`agy-delegate/references/outputs.md`).
 
 ## 4. Review each phase as it lands
-In the phase's worktree (`worktree` in `team.sh status`):
-1. `verify.sh "<worktree>" --phase <id> --baseline "<repo>/.agy/baseline.txt"`: reads `verify-<id>.cmd` from the main checkout; checks that already failed on the base are `KNOWN_FAIL` and don't count (they are per command, so make sure they did not get worse).
-2. `team.sh check "<repo>" <id>`: exit 9 lists files changed outside `owns`. Either send a fix round, or revert those files if the change belongs to integrate.
-3. The normal review checklist, with `git -C "<worktree>" diff <base>`.
+One call gives everything the review needs; don't add separate `verify.sh`, `check`, `git diff` or `cat` calls (each call re-reads the whole conversation, which is most of Claude's cost):
+```bash
+bash "SCRIPTS/team.sh" review "<repo>" <id>
+```
+It prints the worker's report (a claim), the ownership check, `verify.sh --phase <id>` (with `.agy/baseline.txt` if present: `KNOWN_FAIL` checks failed on the base too and don't count, but make sure they did not get worse), the changed files and the **full diff** vs the phase base. Only bulky data (lockfiles, generated/minified data, binaries, files over 1500 changed lines) is listed without its diff, with the command to see it. It ends with `CHECK verify=PASS|FAIL|NONE …`. Exit 0 ok · 1 checks failed · 4 no checks · 9 files changed outside `owns` (send a fix round, or revert those files if the change belongs to integrate).
+1. Apply the normal review checklist to that diff.
    Unsure, or a large diff → `team.sh second-opinion "<repo>" <id>`: a read-only Gemini on a different model reviews the diff (including uncommitted files) against the brief; it runs `review.sh` (add `--focus all` for refactor suggestions, `--focus security`), findings land in `.agy/review-<id>.md` sorted by severity with a PASS/FAIL verdict. Treat them as leads to check, not a verdict; you decide.
-4. Not passed → write `<repo>/.agy/fix-<id>-<round>.md` (from `agy-delegate/references/fix-request.md`), then `team.sh fix "<repo>" <id>` in the background (`--tier <higher>` after 2 failed rounds). Max 3 rounds, as in the sequential flow.
-5. Passed → merge (step 5).
+2. Not passed → write `<repo>/.agy/fix-<id>-<round>.md` (from `agy-delegate/references/fix-request.md`), then `team.sh fix "<repo>" <id>` in the background (`--tier <higher>` after 2 failed rounds). Max 3 rounds, as in the sequential flow.
+3. Passed → merge (step 5).
 
 ## 5. Merge one at a time
 ```bash
-bash "SCRIPTS/team.sh" merge "<repo>" <id>    # check owns → commit → merge into integration_branch → remove worktree
-bash "SCRIPTS/verify.sh" "<repo>" --baseline "<repo>/.agy/baseline.txt"   # after every merge
+bash "SCRIPTS/team.sh" merge "<repo>" <id> --next   # check owns → commit → merge → remove worktree → verify.sh on <repo> → next
 ```
-Exit 0 merged · 5 conflict (merge aborted, files listed; phase stays in review) · 9 outside `owns` · 1 dirty `<repo>` or not on the integration branch.
+`--next` runs the integration checks (`verify.sh "<repo>"` with the baseline, secret scan over the merge) and, only if they pass, prints `team.sh next`, so you can launch the next phases straight away. Exit 0 merged and green · 1 checks failed after the merge (next not run), dirty `<repo>`, or not on the integration branch · 5 conflict (merge aborted, files listed; phase stays in review) · 9 outside `owns`. Without `--next` it only merges; then run `verify.sh "<repo>" --baseline …` yourself.
 - Conflict, small → Claude resolves it in `<repo>` by hand, re-runs verify, then `team.sh set "<repo>" <id> status=merged` and `bash "SCRIPTS/worktree.sh" remove "<repo>" <id>`.
 - Conflict, large → the `owns` split was wrong: send a fix round asking the worker to rebase on the integration branch (`git -C "<worktree>" rebase <integration_branch>`), or redo the phase after the other merged.
 - verify fails after a merge that was green alone → the phases interact; fix it in integrate, or send a fix round to the phase that caused it.
+
+Keep calls few: every call re-reads the conversation. Chain what doesn't need a decision in between, and after a break of an hour or more (the prompt cache has expired), continue in a fresh session: `team.sh status` and `team.sh next` rebuild the state from `plan.json`.
 
 ## 6. Integrate and final review
 Claude does the `claude` phases itself, runs the full `verify.sh`, and for UI work the full design + accessibility review on the real pages. Then:

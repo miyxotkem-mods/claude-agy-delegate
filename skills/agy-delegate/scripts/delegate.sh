@@ -4,7 +4,9 @@
 #                    [--model ID] [--resume CONVERSATION_ID] [--round N]
 #                    [--timeout 30m] [--edits-only] [--read-only [--at REV]] [--log-dir DIR]
 #                    [--role worker|reviewer|asker]   (ledger label)
-#                    [--worktree] [--include DIR]... [--schema FILE]
+#                    [--worktree] [--include DIR]... [--schema FILE] [--check]
+# --check: after a round that produced a report (exit 0 or 6), run review_pack.py: verify.sh and the full diff vs
+#   base, ending in CHECK verify=PASS|FAIL|NONE. Claude reviews from this output instead of separate calls.
 # --worktree: run in a separate git worktree REPO.agy-wt/NAME (branch agy/NAME) branched from HEAD, so the
 #   worker never touches the files Claude is editing; prints worktree=<path>. Uncommitted changes in REPO are
 #   not in that copy. Land it after review: worktree.sh land REPO NAME "message". Fix rounds reuse it.
@@ -33,7 +35,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 SCHEMA="$HERE/../schemas/report.schema.json"
 
 repo="" name="" brief="" tier="" resume="" round=1 tmo="30m" mode=() model="" logdir="" ro="" at="" role=worker
-use_wt="" incl=()
+use_wt="" incl=() check=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo|--name|--brief|--tier|--resume|--round|--timeout|--model|--log-dir|--at|--role|--include|--schema)
@@ -54,6 +56,7 @@ while [ $# -gt 0 ]; do
     --at) at="$2"; shift 2 ;;
     --role) role="$2"; shift 2 ;;
     --worktree) use_wt=1; shift ;;
+    --check) check=1; shift ;;
     --include) [ -d "$2" ] || { echo "include dir not found: $2" >&2; exit 1; }; incl+=(--add-dir "$(cd "$2" && pwd)"); shift 2 ;;
     --schema) [ -f "$2" ] || { echo "schema not found: $2" >&2; exit 1; }; SCHEMA="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; shift 2 ;;
     *) echo "unknown arg: $1" >&2; exit 1 ;;
@@ -398,3 +401,9 @@ if ro and role == "worker" and s.get("summary"):  # scout map, for team.sh conte
         f.write(json.loads(rep)["summary"].rstrip() + "\n")
 done(guard)
 EOF
+rc=$?
+# --check: verify.sh + the full diff vs base right here, so Claude reviews from this one output (no extra calls)
+if [ -n "$check" ] && [ -z "$ro" ] && [ -n "$base" ] && { [ $rc -eq 0 ] || [ $rc -eq 6 ]; }; then
+  echo; PYTHONIOENCODING=utf-8 "$PY" "$HERE/review_pack.py" "$repo" "$base"
+fi
+exit $rc
