@@ -1,0 +1,11 @@
+Add shop/orders.py to this repo, with tests in tests/test_orders.py. Spec:
+- DiscountCode dataclass: code, kind ('percent' or 'fixed'), value (percent number, or cents), min_subtotal_cents=0, expires=None (datetime or None).
+- InvalidCode exception. Order object with: lines, subtotal_cents, discount_cents, tax_cents, total_cents, status.
+- place_order(cart, inventory, discounts, code, now) -> Order. discounts is a dict code->DiscountCode, code may be None.
+  * subtotal = sum of pricing.line_subtotal per cart line (bulk discount applies). Unknown sku -> KeyError.
+  * code not in discounts, expired (now >= expires) or subtotal < min_subtotal_cents -> InvalidCode.
+  * percent discount = round(subtotal * value / 100); fixed = value; discount is capped at subtotal.
+  * The discount is split across lines: each line share = discount * line_subtotal // subtotal, the last line gets the remainder. Tax = sum of pricing.line_tax(product, line_subtotal - share).
+  * total = subtotal - discount + tax. Stock is all-or-nothing: if any line is short, raise inventory.OutOfStock and change no stock. Status 'placed'.
+- cancel_order(order, inventory): puts stock back, status 'cancelled'; cancelling a non-placed order raises ValueError.
+All tests must pass with: python -m unittest -q

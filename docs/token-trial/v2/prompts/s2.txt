@@ -1,0 +1,1 @@
+python -m unittest -q fails on test_bulk_discount. Fix the bug.

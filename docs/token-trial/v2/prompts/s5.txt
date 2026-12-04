@@ -1,0 +1,24 @@
+Add three modules to this repo, with tests (tests/test_promotions.py, tests/test_storage.py, tests/test_cli.py). Use only the standard library.
+
+1. shop/promotions.py
+- Dataclasses: BuyXGetY(sku, buy, free); CategoryPercent(category, percent); Threshold(min_subtotal_cents, off_cents).
+- QuoteLine dataclass: sku, qty, subtotal_cents, discount_cents. Quote dataclass: lines (list of QuoteLine), subtotal_cents, discount_cents, tax_cents, total_cents.
+- quote(cart, products, promos) -> Quote. products is a dict sku -> Product. Unknown sku -> KeyError. Rules:
+  * Per cart line (in cart order): base = pricing.line_subtotal(product, qty).
+  * BuyXGetY on that sku: d1 = (qty // (buy + free)) * free * product.price_cents, capped at base. Several on one sku: the one with the largest d1.
+  * CategoryPercent on the product's category: d2 = round((base - d1) * percent / 100). Several on one category: only the largest percent.
+  * QuoteLine.discount_cents = d1 + d2 (line-level only); QuoteLine.subtotal_cents = base.
+  * net = subtotal - sum of line discounts. Threshold: of the Threshold promos with min_subtotal_cents <= net, the largest off_cents, capped at net (0 if none).
+  * The threshold discount t is split over lines: share = t * line_net // net for each line, the last line gets the remainder (line_net = base - line discount). If net is 0, t is 0.
+  * tax = sum of pricing.line_tax(product, line_net - share). Quote.discount_cents = line discounts + t. total = subtotal - discount + tax.
+2. shop/storage.py
+- StorageError exception. save(path, inventory, promos) writes JSON: {"version": 1, "products": [{"sku","name","price_cents","category"}], "stock": {sku: qty}, "promotions": [{"type": "BuyXGetY"|"CategoryPercent"|"Threshold", ...dataclass fields}]}.
+- load(path) -> (Inventory, list of promos). Raise StorageError for: missing file, invalid JSON, version other than 1, unknown promotion type. Round trip must be lossless.
+3. shop/cli.py
+- main(argv) -> int (argv excludes the program name), built with argparse. Subcommands:
+  * quote --db FILE --cart SKU=QTY [SKU=QTY ...]: prints the quote as one JSON object {"subtotal_cents","discount_cents","tax_cents","total_cents","lines":[{"sku","qty","subtotal_cents","discount_cents"}]} to stdout, returns 0. Unknown sku -> message on stderr, return 1.
+  * stock --db FILE SKU DELTA: adds DELTA (may be negative) to the stock of SKU and saves. Unknown sku or a result below 0 -> message on stderr, return 1, file unchanged.
+  * promo-add --db FILE --json '{"type": ..., ...}': appends a promotion and saves. Invalid type -> stderr, return 1.
+  * StorageError -> message on stderr, return 1.
+- `python -m shop.cli ...` must work (exit code = main's return value).
+All tests must pass with: python -m unittest -q

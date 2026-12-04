@@ -1,0 +1,1 @@
+Write a thorough unittest suite for the existing code in shop/models.py, shop/pricing.py and shop/inventory.py, in one new file tests/test_core_full.py. Cover normal cases, boundaries and error paths, so that a wrong change to any of those functions would make a test fail. Do not change any file under shop/. All tests must pass with: python -m unittest -q

@@ -1,0 +1,7 @@
+Add shop/shipping.py with tests in tests/test_shipping.py. Standard library only.
+- BoxType dataclass: name, capacity_g, cost_cents. Plan dataclass: cost_cents, boxes (list of (box_name, list of item indices)).
+- pack(weights, box_types) -> Plan. weights is a list of item weights in grams (each item is one unit, up to 12 items); box_types is a list of BoxType, each usable any number of times.
+- Put every item in exactly one box; the items in a box must weigh at most its capacity_g. Find the plan with the lowest total cost_cents; among those, the fewest boxes. It must be truly optimal (exact), not a heuristic.
+- An item heavier than every capacity -> ValueError. No items -> Plan(0, []).
+- Any input with 12 items and up to 4 box types must finish in under 3 seconds.
+All tests must pass with: python -m unittest -q
