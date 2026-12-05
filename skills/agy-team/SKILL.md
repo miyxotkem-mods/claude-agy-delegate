@@ -26,7 +26,7 @@ Write `<repo>/.agy/plan.json`:
   ]
 }
 ```
-- Rate each phase on its own with `agy-delegate/references/tier-guide.md`. `tier: "claude"` = Claude does it itself (shared files, integration).
+- Rate each phase on its own with `agy-delegate/references/tier-guide.md`. `tier: "claude"` = Claude does it itself (shared files, integration, and any phase that writes under ~200 lines: delegating it costs Claude more, see agy-delegate Step 0).
 - `owns`: globs (`*`, `**`, `?`) or plain paths; a plain directory owns everything under it.
 - `team.sh` adds `status`, `round`, `model`, `conversation_id`, `base`, `worktree`, `last_exit`, `result` as it goes. Status: pending → running → review → fixing → review … → merged (or done for scout/claude phases) | failed.
 

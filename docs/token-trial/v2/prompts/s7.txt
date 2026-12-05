@@ -1,0 +1,1 @@
+Write docs/API.md: reference documentation for every public class, function, method and constant in the shop package. For each: signature, what it does, parameters, return value, exceptions it raises, and a short usage example. Base it on the actual code. Do not change any code.

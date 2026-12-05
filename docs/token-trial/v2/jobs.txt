@@ -1,0 +1,28 @@
+s1 A
+s2 A
+s3 A
+s4 A
+s5 A
+s6 A
+s7 A
+s8 A
+s1 B
+s2 B
+s3 B
+s4 B
+s5 B
+s6 B
+s7 B
+s8 B
+s1 C gemini-4-neon-medium
+s2 C gemini-4-hydrogen-low
+s3 C gemini-4-hydrogen-low
+s4 C gemini-4-neon-medium
+s5 C gemini-4-neon-high
+s6 C gemini-4-hydrogen-low
+s7 C gemini-4-hydrogen-low
+s8 C gemini-4-carbon-high
+s1 C gemini-4-hydrogen-low
+s1 C gemini-4-carbon-high
+s8 C gemini-4-hydrogen-low
+s8 C gemini-4-neon-high
