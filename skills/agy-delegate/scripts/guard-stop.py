@@ -50,7 +50,7 @@ def main_repo(cwd):
 
 
 def same(a, b):
-    # realpath also expands Windows 8.3 short names (THINHP~1 -> Thinh Phat), so both spellings match
+    # realpath also expands Windows 8.3 short names (LONGNA~1 -> Long Name), so both spellings match
     n = lambda p: os.path.normcase(os.path.realpath(native(p)))
     return n(a) == n(b)
 
