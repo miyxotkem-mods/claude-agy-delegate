@@ -141,3 +141,7 @@ Self-check with a stub agy: `bash skills/agy-delegate/scripts/selftest.sh`. Agai
 ## Notes
 
 This is an unofficial fan project, not made by or affiliated with Anthropic or Google.
+
+## License
+
+MIT
