@@ -1,6 +1,49 @@
 # claude-agy-delegate
 
-Claude Code skills where Claude is the brain and Gemini (via the `agy` CLI) does the volume. Two skills share one set of scripts:
+Claude Code skills where Claude is the brain and Gemini (via the `agy` CLI) does the volume: Claude writes the brief, picks the model, reviews the result and sends fix rounds, while Gemini codes, reads large context, reviews diffs and runs background work. Tasks can be given in any language (e.g. Vietnamese); Claude reports back in that language and writes briefs to agy in English.
+
+## Requirements
+
+- Claude Code
+- `agy` (Antigravity CLI), signed in. Any plan works: the model is picked from what `agy models` lists (Hydrogen, Carbon, Neon, Flash, …)
+- Recommended: `superpowers` and `ponytail` plugins; `impeccable` skill for both Claude and agy; Claude's `design` plugin (UI tasks)
+
+## Install
+
+At the prompt of a Claude Code terminal session:
+
+```
+/plugin install agy-delegate --marketplace miyxotkem-mods/claude-agy-delegate
+```
+
+Answer `y` to add the marketplace, then pick a scope (user scope loads it in every session).
+
+From a shell:
+
+```bash
+claude plugin marketplace add miyxotkem-mods/claude-agy-delegate
+claude plugin install agy-delegate@agy-delegate
+```
+
+In the Claude desktop app, where `/plugin` does not run: click **+** next to the prompt box, then **Plugins**, **Add marketplace** with `miyxotkem-mods/claude-agy-delegate`, then **Add plugin**.
+
+The plugin updates with `claude plugin update`. Restart Claude Code after installing.
+
+Without the plugin, copy the skills (`agy-team` uses `agy-delegate`'s scripts, so copy both side by side):
+```
+git clone https://github.com/miyxotkem-mods/claude-agy-delegate
+cp -r claude-agy-delegate/skills/agy-delegate claude-agy-delegate/skills/agy-team ~/.claude/skills/
+```
+Windows: if the clone fails with "Filename too long", clone into a short path or run `git config --global core.longpaths true` first.
+
+Copying does not install the Stop hook (the plugin does). To add it by hand, put this in `~/.claude/settings.json`:
+```json
+{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "bash ~/.claude/skills/agy-delegate/scripts/guard-stop.sh", "timeout": 15 } ] } ] } }
+```
+
+## What it does
+
+Two skills share one set of scripts.
 
 **`agy-delegate`** (everyday use, every OS):
 - **Delegate**: Claude writes the brief, picks model and effort, reviews the result (diff, tests, secret scan) and sends fix rounds until it passes.
@@ -12,36 +55,15 @@ Claude Code skills where Claude is the brain and Gemini (via the `agy` CLI) does
 
 What each feature costs and whether it paid off was measured in a field trial: [docs/FIELD-TRIAL.md](docs/FIELD-TRIAL.md).
 
-Tasks can be given in any language (e.g. Vietnamese); Claude reports back in that language and writes briefs to agy in English.
+## Commands
 
-## Requirements
-- Claude Code
-- `agy` (Antigravity CLI), signed in. Any plan works: the model is picked from what `agy models` lists (Hydrogen, Carbon, Neon, Flash, …)
-- Recommended: `superpowers` and `ponytail` plugins; `impeccable` skill for both Claude and agy; Claude's `design` plugin (UI tasks)
+| Command | What it does |
+| --- | --- |
+| `/agy-delegate <task>` | Delegate one task to Gemini, review it and run fix rounds (also: read for Claude, second opinion, background helpers) |
+| `/agy-team <task>` | Split large work into phases, one Gemini worker per worktree, Claude reviews and merges each |
 
-## Install
+Full form:
 
-Option 1 — plugin (updatable with `claude plugin update`):
-```
-claude plugin marketplace add miyxotkem-mods/claude-agy-delegate
-claude plugin install agy-delegate@agy-delegate
-```
-
-Option 2 — copy the skills (`agy-team` uses `agy-delegate`'s scripts, so copy both side by side):
-```
-git clone https://github.com/miyxotkem-mods/claude-agy-delegate
-cp -r claude-agy-delegate/skills/agy-delegate claude-agy-delegate/skills/agy-team ~/.claude/skills/
-```
-Windows: if the clone fails with "Filename too long", clone into a short path or run `git config --global core.longpaths true` first.
-
-Option 2 does not install the Stop hook (the plugin does). To add it by hand, put this in `~/.claude/settings.json`:
-```json
-{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "bash ~/.claude/skills/agy-delegate/scripts/guard-stop.sh", "timeout": 15 } ] } ] } }
-```
-
-Restart Claude Code after installing.
-
-## Usage
 ```
 /agy-delegate
 Task: <what to do>
@@ -86,7 +108,8 @@ Every round goes to `<repo>/.agy/ledger.jsonl`; `bash skills/agy-delegate/script
 - `verify.sh` fails on secrets in the change (`secrets.py`, plus `gitleaks` if installed).
 - No sandbox: the guards above act after each run. agy's own `--sandbox` and `--mode plan` were probed and don't help (on Windows `--sandbox` did not stop writes outside the repo; `--mode plan` plans instead of reading); see docs/ROADMAP.md.
 
-## Layout
+## Development
+
 ```
 skills/agy-team/SKILL.md        multi-phase workflow (uses agy-delegate's scripts)
 skills/agy-delegate/
@@ -112,3 +135,9 @@ skills/agy-delegate/
 Scripts need bash (Git Bash on Windows) and Python 3.
 
 Details: [skills/agy-delegate/SKILL.md](skills/agy-delegate/SKILL.md), [skills/agy-team/SKILL.md](skills/agy-team/SKILL.md)
+
+Self-check with a stub agy: `bash skills/agy-delegate/scripts/selftest.sh`. Against the real, signed-in agy: `bash skills/agy-delegate/scripts/livetest.sh --yes`.
+
+## Notes
+
+This is an unofficial fan project, not made by or affiliated with Anthropic or Google.
