@@ -19,7 +19,7 @@ Keep calls few: each call re-reads the whole conversation, which is most of Clau
 In Delegate mode Claude does not write the main code (exception: a leftover bug of ≤ 5 lines after the last round, which Claude fixes and says so). If `agy` is missing or not signed in, stop and tell the user; do not quietly do the work yourself.
 
 ## Step 0 — Worth it? If not, ask first
-Every delegation adds ~3 Claude turns (brief, run, review) and the wait for Gemini; Claude only saves on the text Gemini writes. Before anything else, judge the task from what you already know (no extra calls just for this). Measured against Claude doing it alone (`docs/TOKEN-TRIAL-V2.md`; Gemini's own tokens come on top):
+Every delegation adds ~3 Claude turns (brief, run, review) and the wait for Gemini; Claude only saves on the text Gemini writes. Judge the task first. Size clear from the request or the conversation → decide now, no extra calls. Not clear → do Step 1's reading first (whoever does the work needs it), then decide; still unclear after that → delegate, the user asked for Gemini. Measured against Claude doing it alone (`docs/TOKEN-TRIAL-V2.md`; Gemini's own tokens come on top):
 
 | Work | Claude cost | Time | Do |
 |---|---|---|---|
@@ -30,7 +30,7 @@ Every delegation adds ~3 Claude turns (brief, run, review) and the wait for Gemi
 | second opinion (`review.sh`) | +16% | 3× | delegate: the point is another model |
 | background helper | – | runs beside Claude's work | delegate if Claude has other work meanwhile; else judge by size |
 
-Also **ask**, whatever the size, when the context says delegating is waste: the work is already done or not really needed, Claude already holds the files and the fix, or the brief would be about as long as the change. Unsure of the size → ask.
+Also **ask**, whatever the size, when the context says delegating is waste: the work is already done or not really needed, Claude already holds the files and the fix, or the brief would be about as long as the change.
 
 **Ask** = start nothing (no brief, no edit, no `delegate.sh`) and put one short question to the user in their language (AskUserQuestion if available, else end the turn with it): the size, why delegating loses (cost, time), then two choices: Claude does it (recommended) / delegate anyway. E.g. "Việc này ~10 dòng: giao Gemini tốn thêm ~25% phí Claude và lâu gấp đôi. Để Claude làm luôn, hay vẫn giao?" If the work is not needed, say that instead. Delegate only after the user confirms.
 - "giao cho Gemini" or "use the skill" is what brought you here, not a confirmation. An explicit override is ("vẫn giao", "bắt buộc Gemini", "even if small", "anyway"): delegate without asking.
