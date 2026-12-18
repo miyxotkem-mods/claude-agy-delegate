@@ -18,16 +18,23 @@ Details, flags and when each mode is worth it: `SKILL_DIR/references/modes.md`. 
 Keep calls few: each call re-reads the whole conversation, which is most of Claude's cost.
 In Delegate mode Claude does not write the main code (exception: a leftover bug of ≤ 5 lines after the last round, which Claude fixes and says so). If `agy` is missing or not signed in, stop and tell the user; do not quietly do the work yourself.
 
-## Step 0 — Worth it?
-Every delegation adds ~3 Claude turns (brief, run, review); Claude only saves on the text Gemini writes. Before anything else, estimate how many lines Gemini would write and look up (measured, `docs/TOKEN-TRIAL-V2.md`, Claude-cost change when delegated):
+## Step 0 — Worth it? If not, ask first
+Every delegation adds ~3 Claude turns (brief, run, review) and the wait for Gemini; Claude only saves on the text Gemini writes. Before anything else, judge the task from what you already know (no extra calls just for this). Measured against Claude doing it alone (`docs/TOKEN-TRIAL-V2.md`; Gemini's own tokens come on top):
 
-| Work | Delegate when | Measured |
-|---|---|---|
-| feature, bulk tests, docs, fix, algorithm | ≥ ~200 lines to write | 250–700 lines: −6% to −28%; 1-line fix: +24%; 250-line algorithm: +11% |
-| read a lot (`ask.sh`) | Claude would otherwise read it all (big logs, docs, unfamiliar code) | break-even |
-| review (`review.sh`) | as a second opinion only | +16% |
+| Work | Claude cost | Time | Do |
+|---|---|---|---|
+| writes ≥ ~200 lines: feature, bulk tests, docs | −6% to −28% | 1.1–2.2× | delegate |
+| writes less: fix, small change, short algorithm | +11% to +24% | 2–4× | **ask** |
+| reading a lot (`ask.sh`): big logs, docs, unfamiliar code | about even | 2× | delegate; **ask** if a few greps answer it |
+| second opinion (`review.sh`) | +16% | 3× | delegate: the point is another model |
+| background helper | – | runs beside Claude's work | delegate if Claude has other work meanwhile; else judge by size |
 
-Below the line: say it in one line in the user's language, then do it yourself, e.g. "Việc này ~10 dòng; Claude tự làm rẻ hơn ~25%, nên tôi làm luôn (nói 'vẫn giao' nếu muốn Gemini làm)." Asking for Gemini ("giao cho Gemini", "use the skill") is what brought you here, so it is not insisting; insisting is an explicit override of size ("vẫn giao", "bắt buộc Gemini", "even if small", "anyway"). Delegate anyway when the user insists, for Background helpers (the point is parallel time), and for Second opinion (the point is another model; say it costs more). When unsure of the size, delegate: the user asked for Gemini.
+Also **ask**, whatever the size, when the context says delegating is waste: the work is already done or not really needed, Claude already holds the files and the fix, or the brief would be about as long as the change. Unsure of the size → ask.
+
+**Ask** = start nothing (no brief, no edit, no `delegate.sh`) and put one short question to the user in their language (AskUserQuestion if available, else end the turn with it): the size, why delegating loses (cost, time), then two choices: Claude does it (recommended) / delegate anyway. E.g. "Việc này ~10 dòng: giao Gemini tốn thêm ~25% phí Claude và lâu gấp đôi. Để Claude làm luôn, hay vẫn giao?" If the work is not needed, say that instead. Delegate only after the user confirms.
+- "giao cho Gemini" or "use the skill" is what brought you here, not a confirmation. An explicit override is ("vẫn giao", "bắt buộc Gemini", "even if small", "anyway"): delegate without asking.
+- Ask once per request: the answer also covers its fix rounds and its other small parts.
+- Nobody can answer (headless run, "do not ask questions"): Claude does it and says why in one line.
 
 ## Step 1 — Scope
 Read the relevant code; list files to touch and callers affected; write verifiable acceptance criteria. Ask the user once only if an ambiguity changes the outcome. Split a large task into small briefs.
