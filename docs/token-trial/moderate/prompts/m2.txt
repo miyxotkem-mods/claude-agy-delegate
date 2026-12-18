@@ -1,0 +1,8 @@
+Add shop/refunds.py. All money is integer cents; use integer arithmetic only (amounts can exceed 10**18).
+`allocate(total: int, weights: list[int]) -> list[int]`: split total in proportion to the weights by the largest-remainder method; ties go to the lower index; the parts always sum to total. ValueError if total < 0, any weight < 0, or all weights are 0 while total > 0. With total 0 return zeros.
+`class RefundBook(lines, discount)`: lines is a list of (sku, qty, unit_price_cents); the same sku may appear on several lines. discount is an order-level discount, allocated over the line subtotals with `allocate`. A line's net is its subtotal minus its share. ValueError if discount < 0, discount exceeds the order subtotal, or any qty <= 0 or price < 0.
+After k of a line's q units are refunded, the total refunded for that line is net*k/q rounded half up; each refund pays the difference to what was already paid, so a fully refunded line pays exactly its net.
+`refund(sku, qty) -> int`: refund units of a sku, taking from its last line first. KeyError for an unknown sku; ValueError if qty <= 0 or more than the units left. A failed call changes nothing.
+`refund_many(items: dict[str, int]) -> int`: refund several skus, all or nothing, same errors.
+`refunded` (property): total paid so far. `refundable` (property): what is still left to pay.
+Add tests in tests/test_refunds.py. Run `python -m unittest -q`.

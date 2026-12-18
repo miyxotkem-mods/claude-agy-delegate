@@ -13,6 +13,7 @@
 | 6, `CONTROL_FILE_REJECTED` | a new `verify.cmd` / `verify-<name>.cmd` appeared; moved aside as `*.rejected-*` | same |
 | 7, `READ_ONLY_VIOLATION` | a `--read-only` run changed files in its throwaway copy | the real checkout is untouched; ignore its edits |
 | 8 | the worker rewrote history or switched branch; nothing undone | inspect `git reflog` first |
+| `GUARD_BLOCKED` | the worker tried destructive commands (push, `reset --hard`, recursive delete, …); they were denied and did not run | check whether the work needed them; run one yourself only if it is right |
 | `HEAD_MOVED: worker committed` | its commits were undone with `git reset --soft <base>` | changes are staged; review as usual |
 | `QUOTA_EXHAUSTED` | still rate limited after the automatic retries | wait, run the round again |
 | `QUOTA_HIT` | rate limited after the worker had started editing | wait, resume with `--resume <conversation_id>` |
@@ -45,5 +46,7 @@ Hydrogen-low on that plan).
 - On Windows agy runs shell commands in PowerShell, not bash (`curl` is `Invoke-WebRequest` there). In briefs,
   name the check to run (`pytest -q`, `npm test`) rather than bash one-liners with pipes or redirects.
   `verify.sh` itself runs under bash, so `.agy/verify.cmd` keeps bash syntax.
+- The command guard (`scripts/guard_cmd.py`) stops accidents, not a determined worker: a script file it runs can
+  still do anything, so the review and the diff against base stay the real check.
 - `--mode plan` and `--sandbox` were probed and are not used: plan mode only writes a plan, and `--sandbox` did
   not stop writes outside the repo on Windows (docs/ROADMAP.md, v2.2).
