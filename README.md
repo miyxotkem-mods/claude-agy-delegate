@@ -5,7 +5,7 @@ Claude Code skills where Claude is the brain and Gemini (via the `agy` CLI) does
 ## Requirements
 
 - Claude Code
-- `agy` (Antigravity CLI), signed in. Any plan works: the model is picked from what `agy models` lists (Hydrogen, Carbon, Neon, Flash, …)
+- `agy` (Antigravity CLI), signed in. Any plan works: the model is picked from what `agy models` lists (Helium, Hydrogen, Carbon, Neon, Flash, …)
 - Recommended: `superpowers` and `ponytail` plugins; `impeccable` skill for both Claude and agy; Claude's `design` plugin (UI tasks)
 
 ## Install
@@ -78,16 +78,16 @@ Claude rates each brief by difficulty (`scout`, `trivial`, `simple`, `moderate`,
 
 | Tier | Fit order (first available wins) |
 |---|---|
-| scout | flash-low → hydrogen-low → neon-low → carbon-low |
-| trivial | flash-medium → hydrogen-low → neon-low → carbon-low |
-| simple | hydrogen-low → flash-high → neon-low → carbon-low |
-| moderate | neon-medium → carbon-low → hydrogen-high → flash-high |
-| complex | neon-high → carbon-medium → hydrogen-xhigh |
-| hard | carbon-xhigh → carbon-high → neon-xhigh → hydrogen-xhigh |
+| scout | helium-low → flash-low → hydrogen-low → neon-low → carbon-low |
+| trivial | helium-low → flash-medium → hydrogen-low → neon-low → carbon-low |
+| simple | helium-low → hydrogen-low → flash-high → neon-low → carbon-low |
+| moderate | neon-medium → carbon-low → helium-high → hydrogen-high → flash-high |
+| complex | neon-high → carbon-medium → helium-xhigh → hydrogen-xhigh |
+| hard | carbon-xhigh → carbon-high → neon-xhigh → helium-xhigh → hydrogen-xhigh |
 
 If a family exists on the plan but lacks that effort, the nearest effort is used. When a model is retired (e.g. 3.8 Flash), its pairs are skipped and the next pair in each tier takes over; if agy rejects a model that was still in the cached list, `delegate.sh` refreshes the list and retries once. Failing 2 rounds moves the brief one tier up. You can retune any tier in `~/.agy-delegate.json` (`{"tiers": {"simple": [["gemini-4-neon", "medium"]]}}`). To see what each tier resolves to on your plan, run `bash skills/agy-delegate/scripts/pick-model.sh --list`.
 
-Lists follow the published ranking carbon > neon > hydrogen > 3.8-flash: weaker models at higher effort are tried before stronger ones at low effort only where that is enough.
+Lists follow the published ranking carbon > neon > hydrogen > 3.8-flash, with helium just above hydrogen (same pass rate, ~20% faster at low effort on 4 trial tasks): weaker models at higher effort are tried before stronger ones at low effort only where that is enough.
 
 Every round goes to `<repo>/.agy/ledger.jsonl`; `bash skills/agy-delegate/scripts/ledger.sh stats <repo>` shows rounds, tokens and time per tier and model, which tells you whether the tier lists suit your plan (in the field trial, Flash was slower and costlier than Hydrogen-low).
 

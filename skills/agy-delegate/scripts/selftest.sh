@@ -56,6 +56,9 @@ check "delegate prints model"           1 "$(grep -c '^model=gemini-4-hydrogen-l
 pick() { rm -rf "$T/cache"; MODELS="$1" AGY="$T/agy" bash "$HERE/pick-model.sh" "${@:2}" 2>/dev/null; }
 L_CN='gemini-4-neon-low\tN\ngemini-4-neon-high\tN\ngemini-4-carbon-low\tC\ngemini-4-carbon-medium\tC\ngemini-4-carbon-high\tC\ngemini-3.8-flash-low\tF\nclaude-opus-4-6-thinking\tX\n'
 L_HF='gemini-4-hydrogen-low\tH\ngemini-4-hydrogen-medium\tH\ngemini-4-hydrogen-high\tH\ngemini-4-hydrogen-xhigh\tH\ngemini-3.8-flash-low\tF\ngemini-3.8-flash-medium\tF\ngemini-3.8-flash-high\tF\n'
+L_HE='gemini-4-neon-medium\tN\ngemini-4-neon-high\tN\ngemini-4-carbon-high\tC\ngemini-helium-low\tHe\ngemini-helium-xhigh\tHe\ngemini-4-hydrogen-low\tH\ngemini-3.8-flash-medium\tF\n'
+check "pick: helium before hydrogen/flash" "gemini-helium-low gemini-helium-low gemini-helium-low" "$(for t in scout trivial simple; do pick "$L_HE" --tier $t; done | paste -sd' ')"
+check "pick: neon still before helium"     gemini-4-neon-high      "$(pick "$L_HE" --tier complex)"
 check "pick: trivial uses cheap flash"     gemini-3.8-flash-medium "$(pick "$L_HF" --tier trivial)"
 check "pick: complex on hydrogen plan"    gemini-4-hydrogen-xhigh "$(pick "$L_HF" --tier complex)"
 check "pick: simple on hydrogen plan"     gemini-4-hydrogen-low   "$(pick "$L_HF" --tier simple)"
@@ -65,6 +68,11 @@ check "pick: scout on carbon plan"         gemini-3.8-flash-low    "$(pick "$L_C
 check "pick: hard -> nearest effort"       gemini-4-carbon-high    "$(pick "$L_CN" --tier hard)"
 echo '{"tiers":{"simple":[["gemini-4-neon","high"]]}}' > "$T/user.json"
 check "pick: user config retunes tier"     gemini-4-neon-high      "$(AGY_DELEGATE_CONFIG="$T/user.json" pick "$L_CN" --tier simple)"
+newm() { rm -rf "$T/cache"; MODELS="$1" AGY="$T/agy" bash "$HERE/pick-model.sh" --tier simple 2>&1 >/dev/null | grep -c '^NEW_MODEL gemini-5-zeta:'; }
+check "pick: new gemini family is reported" 1 "$(newm "${L_HE}gemini-5-zeta-low\tZ\n")"
+check "pick: no notice when all are known"  0 "$(rm -rf "$T/cache"; MODELS="$L_HE$L_CN" AGY="$T/agy" bash "$HERE/pick-model.sh" --list 2>&1 | grep -c NEW_MODEL)"
+echo '{"tiers":{"simple":[["gemini-5-zeta","low"]]}}' > "$T/zeta.json"
+check "pick: user config silences notice"   0 "$(AGY_DELEGATE_CONFIG="$T/zeta.json" newm "${L_HE}gemini-5-zeta-low\tZ\n")"
 check "pick: unknown plan fallback"        gemini-5-zeta-low       "$(pick 'gemini-5-zeta-low\tZ\n' --tier complex)"
 check "pick: nothing usable -> 2"          2 "$(pick 'claude-opus-4-6-thinking\tX\n' --tier simple >/dev/null; echo $?)"
 check "pick: bad tier -> 1"                1 "$(pick "$L_CN" --tier huge >/dev/null; echo $?)"
