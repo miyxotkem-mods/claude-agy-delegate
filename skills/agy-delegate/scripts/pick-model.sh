@@ -56,6 +56,7 @@ for line in read_cache():
         fams.setdefault(fam, set()).add(lvl)
 
 tiers = json.load(open(cfg_path, encoding="utf-8"))["tiers"]
+known = {p[0] for pairs in tiers.values() for p in pairs}  # before overrides: a family the user dropped is not new
 user = os.environ.get("AGY_DELEGATE_CONFIG") or os.path.expanduser("~/.agy-delegate.json")
 if os.path.exists(user):
     try:
@@ -67,6 +68,11 @@ if os.path.exists(user):
         tiers.update(extra)
     except Exception as e:
         print(f"ignoring {user}: {e}", file=sys.stderr)
+
+known |= {p[0] for pairs in tiers.values() for p in pairs}
+new = [f for f in fams if f.startswith("gemini-") and f not in known]
+if new:
+    print(f"NEW_MODEL {', '.join(new)}: agy offers it but no tier uses it; add it to ~/.agy-delegate.json or update the plugin", file=sys.stderr)
 
 def nearest(have, want):
     w = LEVELS.index(want)

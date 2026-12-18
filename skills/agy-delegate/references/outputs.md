@@ -22,6 +22,9 @@ With `--check` (after exit 0 or 6): `== verify.sh` (verify.sh's lines), `== chan
 bulky data marked `[diff not shown]`), `== diff`, then `CHECK verify=PASS|FAIL|NONE files=N shown=N skipped=N`. The
 exit code stays delegate.sh's; the verdict is on the CHECK line.
 
+`NEW_MODEL <families>`: agy offers a Gemini family no tier uses. The run is unaffected; tell the user once, and suggest
+updating the plugin or adding it to `~/.agy-delegate.json`.
+
 Other lines: `model=`, `tier=`, `base=` (HEAD before the run), `worktree=` (with `--worktree`),
 `conversation_id=`, `agy_status=… turns=… seconds=… tokens=…`, `report={json}` (status, files_changed,
 commands_run, out_of_scope_edits, unsure, summary).
