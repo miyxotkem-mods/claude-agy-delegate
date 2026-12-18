@@ -64,9 +64,9 @@ mkdir -p "<repo>/.agy" && cat > "<repo>/.agy/brief-<name>.md" <<'BRIEF'
 # Report
 Fill the JSON report: files_changed, every command you ran with its result, anything unsure.
 BRIEF
-bash "SKILL_DIR/scripts/delegate.sh" --repo "<repo>" --name <name> --brief "<repo>/.agy/brief-<name>.md" --tier <tier> --timeout 8m --check
+bash "SKILL_DIR/scripts/delegate.sh" --repo "<repo>" --name <name> --brief "<repo>/.agy/brief-<name>.md" --tier <tier> --timeout 7m --check
 ```
-   Wait for it in the foreground: waiting and notification turns re-read the whole conversation. Use `run_in_background: true` (and drop `--timeout 8m`) only when Claude has other work to do meanwhile, or the run may pass 8 minutes (`hard`, very large briefs).
+   Wait for it in the foreground: waiting and notification turns re-read the whole conversation. Use `run_in_background: true` (and drop `--timeout 7m`) only when Claude has other work to do meanwhile, or the run may pass 7 minutes (`hard`, very large briefs).
    It prints `model=`, `base=<sha>`, `conversation_id=`, `agy_status=… tokens=…` and `report={json}`. Exit 0 = report received. Any other exit code or a warning line (`HEAD_MOVED`, `CONTROL_FILES_RESTORED`, `QUOTA_*`, `AGY_FAILED`, `NEW_MODEL`): look it up in `SKILL_DIR/references/outputs.md`.
 
 ## Step 4 — Review (never trust the report alone)
@@ -76,7 +76,7 @@ Every verify line must PASS, including `secret scan` (a secret = also tell the u
 ## Step 5 — Fix rounds (max 3)
 Write `<repo>/.agy/fix-<name>-<n>.md` from `SKILL_DIR/references/fix-request.md` (specific, with evidence) and run it in the same Bash call, as in Step 3:
 ```bash
-bash "SKILL_DIR/scripts/delegate.sh" --repo "<repo>" --name <name> --round <n+1> --resume <conversation_id> --brief "<repo>/.agy/fix-<name>-<n>.md" --tier <tier> --timeout 8m --check
+bash "SKILL_DIR/scripts/delegate.sh" --repo "<repo>" --name <name> --round <n+1> --resume <conversation_id> --brief "<repo>/.agy/fix-<name>-<n>.md" --tier <tier> --timeout 7m --check
 ```
 Two failed rounds → one tier up. Still failing after 3 → stop and tell the user what is wrong; propose: Claude fixes it / higher tier / another approach.
 
