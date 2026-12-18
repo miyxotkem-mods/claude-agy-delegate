@@ -81,7 +81,7 @@ Claude rates each brief by difficulty (`scout`, `trivial`, `simple`, `moderate`,
 | scout | helium-low → flash-low → hydrogen-low → neon-low → carbon-low |
 | trivial | helium-low → flash-medium → hydrogen-low → neon-low → carbon-low |
 | simple | helium-low → hydrogen-low → flash-high → neon-low → carbon-low |
-| moderate | neon-medium → carbon-low → helium-high → hydrogen-high → flash-high |
+| moderate | helium-medium → neon-medium → carbon-low → hydrogen-high → flash-high |
 | complex | neon-high → carbon-medium → helium-xhigh → hydrogen-xhigh |
 | hard | carbon-xhigh → carbon-high → neon-xhigh → helium-xhigh → hydrogen-xhigh |
 
@@ -95,7 +95,7 @@ Every round goes to `<repo>/.agy/ledger.jsonl`; `bash skills/agy-delegate/script
 0. Worth it? Work under ~200 lines, reviews and short algorithms cost more and take longer delegated than done directly ([docs/TOKEN-TRIAL-V2.md](docs/TOKEN-TRIAL-V2.md)). When delegating would be a waste, Claude asks first and delegates only if you confirm ("vẫn giao" / "anyway" skips the question); a review you ask for always goes to Gemini
 1. Scope + acceptance criteria (optional read-only scout run on unfamiliar code)
 2. Rate the tier; the model + effort follow from the account's plan; one tier up after 2 failed rounds
-3. Git checkpoint → fill a brief template → `scripts/delegate.sh` (agy with a JSON-schema report, validated; undoes worker commits with a soft reset, restores Claude's `.agy/verify*.cmd`/`setup.cmd`/brief if the worker touches them, and runs `--read-only` scouts in a throwaway copy)
+3. Git checkpoint → fill a brief template → `scripts/delegate.sh` (agy with a JSON-schema report, validated; undoes worker commits with a soft reset, restores Claude's `.agy/verify*.cmd`/`setup.cmd`/brief if the worker touches them, runs `--read-only` scouts in a throwaway copy, and denies destructive commands such as `git push`, `git reset --hard` and recursive deletes while the worker runs)
 4. Review: `delegate.sh --check` appends `scripts/verify.sh` (auto-detected or `.agy/verify.cmd` checks, run with `CI=1` and a time limit) and the full `git diff <base>` to the run's output, reviewed with the checklist; UI tasks add design critique + accessibility review
 5. Up to 3 fix rounds (`delegate.sh --resume <conversation_id>`), then stop and report
 6. Report: passed/not, tier → model, rounds, tokens, evidence

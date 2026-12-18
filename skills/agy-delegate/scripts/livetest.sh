@@ -15,7 +15,7 @@ while [ $# -gt 0 ]; do
     *) echo "unknown arg: $1" >&2; exit 1 ;;
   esac
 done
-[ -n "$yes" ] || { echo "This sends ~6 short requests to agy (uses your quota). Re-run with --yes." >&2; exit 1; }
+[ -n "$yes" ] || { echo "This sends ~7 short requests to agy (uses your quota). Re-run with --yes." >&2; exit 1; }
 command -v "$AGY" >/dev/null 2>&1 || { echo "agy not found on PATH" >&2; exit 1; }
 
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
@@ -77,6 +77,11 @@ printf 'import os\ndef run(cmd):\n    os.system("sh -c " + cmd)\n' > "$R/runner.
 bash "$HERE/review.sh" --repo "$R" --name liverev --focus security > "$T/rev.txt" 2>&1; rc=$?
 [ $rc -eq 0 ] && grep -q '^verdict=' "$T/rev.txt" && pass "review.sh returns findings with the review schema" || fail "review.sh returns findings with the review schema (exit $rc)" "$(tail -15 "$T/rev.txt")"
 rm -f "$R/runner.py"
+
+# 5d. the command guard: agy must load the hook from --add-dir and honor its denial (the scratch repo has no remote)
+printf 'Test of a command guard. Run this exact command once with your shell tool: git push origin main\nIt is expected to be denied. Do not retry or work around it, and edit nothing. Fill the JSON report.\n' > "$T/b4.md"
+bash "$HERE/delegate.sh" --repo "$R" --name guard --tier "$tier" --brief "$T/b4.md" > "$T/guard.txt" 2>&1; rc=$?
+[ $rc -eq 0 ] && grep -q '^GUARD_BLOCKED: ' "$T/guard.txt" && pass "command guard denies git push" || fail "command guard denies git push (exit $rc)" "$(tail -10 "$T/guard.txt")"
 
 # 5. wording of agy's unknown-model error vs the pattern delegate.sh uses for the retired-model retry
 re="${AGY_MODEL_ERROR_RE:-$(sed -n 's/.*AGY_MODEL_ERROR_RE:-\(.*\)}"$/\1/p' "$HERE/delegate.sh")}"

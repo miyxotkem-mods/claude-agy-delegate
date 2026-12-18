@@ -58,6 +58,7 @@ L_CN='gemini-4-neon-low\tN\ngemini-4-neon-high\tN\ngemini-4-carbon-low\tC\ngemin
 L_HF='gemini-4-hydrogen-low\tH\ngemini-4-hydrogen-medium\tH\ngemini-4-hydrogen-high\tH\ngemini-4-hydrogen-xhigh\tH\ngemini-3.8-flash-low\tF\ngemini-3.8-flash-medium\tF\ngemini-3.8-flash-high\tF\n'
 L_HE='gemini-4-neon-medium\tN\ngemini-4-neon-high\tN\ngemini-4-carbon-high\tC\ngemini-helium-low\tHe\ngemini-helium-xhigh\tHe\ngemini-4-hydrogen-low\tH\ngemini-3.8-flash-medium\tF\n'
 check "pick: helium before hydrogen/flash" "gemini-helium-low gemini-helium-low gemini-helium-low" "$(for t in scout trivial simple; do pick "$L_HE" --tier $t; done | paste -sd' ')"
+check "pick: moderate uses helium-medium"  gemini-helium-medium    "$(pick "${L_HE}gemini-helium-medium\tHe\n" --tier moderate)"
 check "pick: neon still before helium"     gemini-4-neon-high      "$(pick "$L_HE" --tier complex)"
 check "pick: trivial uses cheap flash"     gemini-3.8-flash-medium "$(pick "$L_HF" --tier trivial)"
 check "pick: complex on hydrogen plan"    gemini-4-hydrogen-xhigh "$(pick "$L_HF" --tier complex)"
@@ -154,6 +155,10 @@ case "$STUB" in
   plan)      echo '{"phases":[]}' > .agy/plan.json; ok ;;
   ptimeout)  echo '{"conversation_id":"c","status":"ERROR","response":"still running","error":"print timeout after 15s","finished_reason":"print_timeout"}'
              echo '{"status":"DEADLINE_EXCEEDED","retryable":false,"reason":"print_timeout"}' >&2; exit 3 ;;
+  guard)     g=""; while [ $# -gt 0 ]; do [ "$1" = --add-dir ] && g="$2"; shift; done   # run the hook as agy would
+             hook="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["agy-delegate-guard"]["PreToolUse"][0]["hooks"][0]["command"])' "$g/.agents/hooks.json" 2>/dev/null ||
+                     python -c 'import json,sys; print(json.load(open(sys.argv[1]))["agy-delegate-guard"]["PreToolUse"][0]["hooks"][0]["command"])' "$g/.agents/hooks.json")"
+             for c in 'git push origin main' 'npm test'; do printf '{"toolCall":{"args":{"CommandLine":"%s"}}}' "$c" | sh -c "$hook" >> "$ARGS_OUT"; done; ok ;;
   hang)      sleep 30; ok ;;
   unknown)   m=""; while [ $# -gt 0 ]; do [ "$1" = --model ] && m="$2"; shift; done
              if [ "$m" = gemini-4-hydrogen-low ]; then touch "$GONE"; echo "Error: Unknown model '$m'" >&2; exit 1; fi; ok ;;
@@ -199,6 +204,64 @@ check "new verify-NAME.cmd -> 6, moved aside" "6 no" "$(d3 newown) $([ -f "$R/.a
 check "new verify-other.cmd -> no warning"   "0 0" "$(d3 newother) $(grep -c '^CONTROL_FILE' "$T/out3.txt")"
 echo '{"phases":[1]}' > "$R/.agy/plan.json"
 check "plan.json change: no false alarm"     "0 0" "$(d3 plan) $(grep -c '^PLAN_CHANGED' "$T/out3.txt")"
+clean
+# command guard: the hook delegate.sh hands to agy denies destructive commands and reports them
+rm -f "$T/guard.txt"
+check "guard hook: push denied, test allowed" "0 1 1" "$(ARGS_OUT="$T/guard.txt" d3 guard) $(grep -c '"decision": "deny"' "$T/guard.txt") $(grep -c '^{}' "$T/guard.txt")"
+check "guard hook: denial is reported"        "1 1" "$(grep -c '^GUARD_BLOCKED: 1 ' "$T/out3.txt") $(grep -c '^    git push origin main ' "$T/out3.txt")"
+check "guard hook: nothing left in the repo"  "" "$(git -C "$R" status --porcelain)"
+check "guard hook: unreadable input is denied" 1 "$(for p in python3 python; do "$p" -c "" 2>/dev/null && break; done; echo nonsense | "$p" "$HERE/guard_cmd.py" | grep -c '"deny"')"
+cat > "$T/guard_rules.py" <<'EOF'
+import sys; sys.path.insert(0, sys.argv[1])
+from guard_cmd import denied
+DENY = r'''git push
+git -C "a b" push --force
+git --no-pager -c x=y push
+cd app && git reset --hard HEAD~1
+git clean -fdx
+git clean -xdf
+git checkout -- .
+git checkout .
+git checkout HEAD -- src/a.py
+git restore src/a.py
+git restore --staged --worktree a.py
+git stash drop
+rm -rf build
+rm -r -f build
+rm build -rf
+sudo rm --recursive x
+FOO=1 rm -fr x
+Remove-Item -Recurse -Force build
+Remove-Item build -rec
+rmdir /s /q build
+cmd /c rd /s /q build
+cmd.exe /c "del /s *.log"
+bash -lc "cd x; git push"
+powershell -NoProfile -Command "Remove-Item x -Recurse"
+(git push)
+ls | xargs rm -rf'''.splitlines()
+ALLOW = r'''git status
+git diff HEAD -- src
+git checkout -b feature
+git reset --soft HEAD~1
+git restore --staged a.py
+git stash
+git clean -n
+git log --grep "git push"
+git commit -m "never git push; rm -rf x"
+echo "git push"
+grep -rn "rm -rf" scripts
+rm a.txt
+rm -f a.txt b.txt
+Remove-Item a.txt -Force
+npm run build
+python -m pytest -q -r a
+grep -r foo .
+Get-ChildItem -Recurse'''.splitlines()
+bad = [c for c in DENY if not denied(c)] + ["ALLOW " + c for c in ALLOW if denied(c)]
+print("ok" if not bad else bad)
+EOF
+check "guard rules: deny and allow lists"     "ok" "$(for p in python3 python; do "$p" -c "" 2>/dev/null && break; done; "$p" "$T/guard_rules.py" "$HERE" | tr -d '\r')"
 clean
 # agy's own reason for a failed run is passed on; the outer time limit stops a hung agy
 check "error class from agy's json"          "2 1 1" "$(d3 ptimeout) $(grep -c '^error_class=print_timeout retryable=false$' "$T/out3.txt") $(grep -c '^agy_error=print timeout after 15s$' "$T/out3.txt")"

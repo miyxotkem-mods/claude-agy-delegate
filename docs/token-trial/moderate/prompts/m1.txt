@@ -1,0 +1,7 @@
+Add shop/schedule.py with `next_run(expr: str, after: datetime) -> datetime`: the first minute strictly after `after` (naive datetimes) that matches a five-field cron expression. Seconds and microseconds of the result are 0.
+Fields, separated by whitespace: minute 0-59, hour 0-23, day of month 1-31, month 1-12 or jan-dec, day of week 0-7 (0 and 7 are Sunday) or sun-sat (sun is 0). Names are case-insensitive and allowed wherever a number is.
+A field is a comma list of items. An item is `*`, `a` or `a-b`, optionally followed by `/n` (n >= 1). `a/n` means from a to the field's maximum in steps of n.
+If both day fields are restricted, a day matches when either matches. A day field that starts with `*` (also `*/2`) is not restricted; if at least one is not restricted, both must match.
+Raise ValueError for a malformed expression: wrong number of fields, value out of range, reversed range, step 0, unknown name, empty list item. Also raise ValueError when the expression can never match (`0 0 31 2 *`).
+Every call must finish in under 100 ms, including `0 0 29 2 *` across 2100, which is not a leap year.
+Add tests in tests/test_schedule.py. Run `python -m unittest -q`.
