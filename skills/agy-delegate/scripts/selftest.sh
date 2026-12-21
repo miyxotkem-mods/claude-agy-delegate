@@ -223,8 +223,12 @@ git clean -xdf
 git checkout -- .
 git checkout .
 git checkout HEAD -- src/a.py
+git checkout -f
+git checkout --force HEAD
 git restore src/a.py
 git restore --staged --worktree a.py
+git restore --worktree --staged a.py
+git restore -W -S a.py
 git stash drop
 rm -rf build
 rm -r -f build
@@ -237,7 +241,11 @@ rmdir /s /q build
 cmd /c rd /s /q build
 cmd.exe /c "del /s *.log"
 bash -lc "cd x; git push"
+bash --login -c "git push"
+/usr/bin/git push
+"C:\Program Files\Git\cmd\git.exe" push origin main
 powershell -NoProfile -Command "Remove-Item x -Recurse"
+powershell -ExecutionPolicy Bypass -Command "Remove-Item x -Recurse"
 (git push)
 ls | xargs rm -rf'''.splitlines()
 ALLOW = r'''git status
@@ -245,6 +253,8 @@ git diff HEAD -- src
 git checkout -b feature
 git reset --soft HEAD~1
 git restore --staged a.py
+git restore -S a.py
+bash scripts/run.sh -c "git push"
 git stash
 git clean -n
 git log --grep "git push"

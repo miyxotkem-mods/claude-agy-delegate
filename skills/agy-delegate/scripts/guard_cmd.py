@@ -7,13 +7,13 @@ when agy can restrict writes on Windows.
 """
 import json, re, sys
 
-GIT = r"git(?:\.exe)?(?:\s+-[cC]\s+(?:\"[^\"]*\"|'[^']*'|\S+)|\s+--?[\w-]+(?:=\S+)?)*\s+"
+GIT = r"(?:\"(?:[^\"]*[\\/])?git(?:\.exe)?\"|(?:\S*[\\/])?git(?:\.exe)?)(?:\s+-[cC]\s+(?:\"[^\"]*\"|'[^']*'|\S+)|\s+--?[\w-]+(?:=\S+)?)*\s+"
 RULES = [(re.compile(p, re.I if i else 0), why) for p, i, why in (
     (GIT + r"push\b", 0, "pushing is Claude's job"),
     (GIT + r"reset\b.*\s--hard\b", 0, "git reset --hard throws away work"),
     (GIT + r"clean\b.*\s(?:-\w*f|--force)", 0, "git clean -f deletes untracked work"),
-    (GIT + r"checkout\b.*\s(?:--|\.)(?:\s|$)", 0, "this checkout throws away uncommitted work"),
-    (GIT + r"restore\b(?!.*\s(?:--staged|-S)\b(?!.*\s(?:--worktree|-W)\b))", 0, "git restore throws away uncommitted work"),
+    (GIT + r"checkout\b.*\s(?:--|\.|-\w*f|--force)(?:\s|$)", 0, "this checkout throws away uncommitted work"),
+    (GIT + r"restore\b(?=(?:.*\s(?:--worktree|-W)\b|(?!.*\s(?:--staged|-S)\b)))", 0, "git restore throws away uncommitted work"),
     (GIT + r"stash\s+(?:drop|clear)\b", 0, "dropping a stash throws away work"),
     (r"rm\b.*\s(?:-\w*[rR]|--recursive\b)", 0, "recursive delete; delete the files you created by name"),
     (r"(?:Remove-Item|rm|ri|del|erase|rd|rmdir)\b.*\s-r(?:e(?:c\w*)?)?\b", 1, "recursive delete; delete the files you created by name"),
@@ -34,7 +34,9 @@ def denied(command, depth=0):
                 return why
         inner = SHELL.match(part)
         if inner and depth < 3:  # bash -c "...", cmd /c ..., powershell -Command "..."
-            text = re.sub(r"^(?:[-/]\w+\s+)+", "", inner.group(1)).strip()
+            arg = inner.group(1)
+            m = re.search(r"(?:^|\s)(?:-[a-z]*c|/c|-comm\w*)\s+(.*)", arg, re.I | re.S) if arg[:1] in "-/" else None
+            text = (m.group(1) if m else re.sub(r"^(?:(?:--?|/)[\w-]+\s+)+", "", arg)).strip()
             if text[:1] in "\"'" and text[-1:] == text[:1]:
                 text = text[1:-1]
             why = denied(text, depth + 1)
