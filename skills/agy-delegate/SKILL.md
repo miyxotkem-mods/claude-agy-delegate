@@ -67,7 +67,7 @@ BRIEF
 bash "SKILL_DIR/scripts/delegate.sh" --repo "<repo>" --name <name> --brief "<repo>/.agy/brief-<name>.md" --tier <tier> --timeout 7m --check
 ```
    Wait for it in the foreground: waiting and notification turns re-read the whole conversation. Use `run_in_background: true` (and drop `--timeout 7m`) only when Claude has other work to do meanwhile, or the run may pass 7 minutes (`hard`, very large briefs).
-   It prints `model=`, `base=<sha>`, `conversation_id=`, `agy_status=… tokens=…` and `report={json}`. Exit 0 = report received. Any other exit code or a warning line (`HEAD_MOVED`, `CONTROL_FILES_RESTORED`, `QUOTA_*`, `AGY_FAILED`, `NEW_MODEL`): look it up in `SKILL_DIR/references/outputs.md`.
+   It prints `model=`, `base=<sha>`, `conversation_id=`, `agy_status=… tokens=…` and `report={json}`. Exit 0 = report received. Any other exit code or a warning line (`HEAD_MOVED`, `CONTROL_FILES_RESTORED`, `GUARD_BLOCKED`, `QUOTA_*`, `AGY_FAILED`, `NEW_MODEL`): look it up in `SKILL_DIR/references/outputs.md`.
 
 ## Step 4 — Review (never trust the report alone)
 `--check` already appended `verify.sh` and the full diff vs base to the output (ending in `CHECK verify=…`): review from it, with no separate verify / diff calls. Without `--check`: `bash "SKILL_DIR/scripts/verify.sh" "<repo>"` and `git diff <base>`.

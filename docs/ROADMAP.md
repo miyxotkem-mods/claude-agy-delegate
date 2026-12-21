@@ -118,7 +118,7 @@ Done or settled:
    `review.sh`'s 20k-char diff cap. Revisit if the ~32k-char Windows argv limit bites. *(delegate-agy)*
 
 Open, by value per effort:
-6. **Worker-side command policy**: an agy `PreToolUse` hook (agy plugin) that denies `rm -rf`, `git reset
+6. **Worker-side command policy** (done in v2.6: `guard_cmd.py`, loaded per run through `--add-dir`, probed on agy 1.6.0): an agy `PreToolUse` hook (agy plugin) that denies `rm -rf`, `git reset
    --hard`, `git checkout --`, `git clean -fd`, pushes and heredoc writes, failing closed. It acts *during* the
    run, on Windows too; since `--sandbox` turned out not to restrict writes, this is the only in-run guard left.
    Probe agy 1.5.18's hook API first (maestro targets agy 1.4.2). *(maestro-orchestrate)*

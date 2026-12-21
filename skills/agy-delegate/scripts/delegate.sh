@@ -21,6 +21,8 @@
 #   git reset --soft <base>, so everything it did shows in `git diff <base>` / `git status`.
 # Claude's control files (.agy/verify*.cmd, setup.cmd, this brief) are copied before the run and restored
 #   if the worker edits or deletes them; a new verify.cmd / verify-NAME.cmd is moved aside.
+# guard_cmd.py denies destructive commands (push, reset --hard, recursive delete, …) while the worker runs;
+#   GUARD_BLOCKED lists them.
 # Exit: 0 ok · 1 usage · 2 agy failed/timed out · 3 no valid structured report
 #       6 worker touched control files (restored) · 7 --read-only run changed files
 #       8 worker rewrote history or switched branch (not undone; inspect git reflog)
@@ -203,11 +205,24 @@ if [ -n "$bound" ] && [ "$bound" -gt 0 ] 2>/dev/null; then
   else olim=("$PY" "$HERE/timeout.py" "$bound"); fi
 fi
 
+# In-run guard: a PreToolUse hook (guard_cmd.py) that denies git push, reset --hard, recursive deletes, …
+# agy loads .agents/hooks.json from every --add-dir, in print mode too (probed on 1.6.0), so a throwaway
+# directory is enough: nothing is written to the repo or to the user's agy config.
+mkdir -p "$snap/guard/.agents"
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
+"$PY" -c '
+import json, sys
+hooks, cmd = sys.argv[1], "{} \"{}\" \"{}\"".format(*sys.argv[2:5])
+json.dump({"agy-delegate-guard": {"PreToolUse": [{"matcher": "run_command", "hooks": [
+    {"type": "command", "command": cmd, "timeout": 30}]}]}}, open(hooks, "w", encoding="utf-8"))' \
+  "$(native "$snap/guard/.agents/hooks.json")" "$PY" "$(native "$HERE/guard_cmd.py")" "$(native "$snap/guard.log")" ||
+  { echo "AGY_FAILED could not set up the command guard"; exit 2; }
+
 run_agy() {
   # brief goes in argv (Windows caps a command line at ~32k chars). agy reads stdin only with
   # --input-format stream-json, which also changes the output format (probe E2); not worth it for normal briefs.
   args=(-p "$(cat "$brief")" --model "$model" --output-format json
-        --json-schema "$SCHEMA" --print-timeout "$tmo" --add-dir "$workdir" ${incl[@]+"${incl[@]}"} ${mode[@]+"${mode[@]}"})
+        --json-schema "$SCHEMA" --print-timeout "$tmo" --add-dir "$workdir" ${incl[@]+"${incl[@]}"} --add-dir "$snap/guard" ${mode[@]+"${mode[@]}"})
   [ -n "$resume" ] && args=(-r "$resume" "${args[@]}")
   (cd "$workdir" && ${olim[@]+"${olim[@]}"} "$AGY" "${args[@]}") > "$out" 2> "$err"
   rc=$?
@@ -244,6 +259,11 @@ done
 
 guard=0
 setg() { [ $guard -eq 0 ] && guard=$1; }
+
+if [ -s "$snap/guard.log" ]; then
+  echo "GUARD_BLOCKED: $(wc -l < "$snap/guard.log" | tr -d ' ') command(s) the worker tried were denied and did not run:"
+  head -5 "$snap/guard.log" | sed 's/^/    /'
+fi
 
 # control files: restore edited/deleted ones, quarantine new verify files this worker could use to pass itself
 restored=()
